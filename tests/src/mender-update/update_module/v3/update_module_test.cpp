@@ -657,6 +657,51 @@ test "$file" = ""
 		FilesEqual(path::Join(work_dir_, "payload"), path::Join(temp_dir_.Path(), "rootfs")));
 }
 
+static const string kStreamReadingUpdateModule = R"delim(#!/bin/bash
+set -e
+test "$1" = "Download"
+file="$(cat stream-next)"
+cat "$file" > payload
+file="$(cat stream-next)"
+test "$file" = ""
+)delim";
+
+TEST_F(UpdateModuleTestsWithMenderArtifact, DownloadShowsProgressReadout) {
+	UpdateModuleTestWithDefaultArtifact art(*this);
+	auto maybe_script = PrepareUpdateModuleScript(*art.update_module);
+	ASSERT_TRUE(maybe_script) << maybe_script.error();
+	ofstream(maybe_script.value()) << kStreamReadingUpdateModule;
+
+	testing::internal::CaptureStderr();
+	auto err = art.update_module->Download(*art.payload);
+	string output = testing::internal::GetCapturedStderr();
+
+	EXPECT_EQ(err, error::NoError) << err.String();
+	EXPECT_THAT(output, testing::HasSubstr("\r100%\n"));
+	EXPECT_THAT(output, testing::Not(testing::HasSubstr("Payload progress")));
+}
+
+TEST_F(UpdateModuleTestsWithMenderArtifact, AsyncDownloadLogsProgress) {
+	UpdateModuleTestWithDefaultArtifact art(*this);
+	auto maybe_script = PrepareUpdateModuleScript(*art.update_module);
+	ASSERT_TRUE(maybe_script) << maybe_script.error();
+	ofstream(maybe_script.value()) << kStreamReadingUpdateModule;
+
+	TestEventLoop loop;
+	error::Error err;
+	testing::internal::CaptureStderr();
+	art.update_module->AsyncDownload(loop, *art.payload, [&loop, &err](error::Error inner_err) {
+		err = inner_err;
+		loop.Stop();
+	});
+	loop.Run();
+	string output = testing::internal::GetCapturedStderr();
+
+	EXPECT_EQ(err, error::NoError) << err.String();
+	EXPECT_THAT(output, testing::HasSubstr("Payload progress: 100%"));
+	EXPECT_THAT(output, testing::Not(testing::HasSubstr("\r")));
+}
+
 TEST_F(UpdateModuleTestsWithMenderArtifact, DownloadProcessDiesMidway) {
 	UpdateModuleTestWithDefaultArtifact art(*this);
 

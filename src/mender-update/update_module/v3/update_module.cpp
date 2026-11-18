@@ -124,6 +124,8 @@ error::Error UpdateModule::Download(artifact::Payload &payload) {
 		err = inner_err;
 		event_loop.Stop();
 	});
+	// Only standalone mode downloads synchronously, with a user waiting on the command.
+	download_->interactive_ = true;
 	event_loop.Run();
 	return err;
 }
@@ -149,6 +151,7 @@ error::Error UpdateModule::DownloadWithFileSizes(artifact::Payload &payload) {
 		err = inner_err;
 		event_loop.Stop();
 	});
+	download_->interactive_ = true;
 	event_loop.Run();
 	return err;
 }
