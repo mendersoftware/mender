@@ -197,6 +197,12 @@ error::Error DeploymentLog::BeginLogging() {
 		return err;
 	}
 
+	// Make sure the log file is only accessible by the owner.
+	err = path::PrepareProtectedFile(LogFilePath());
+	if (err != error::NoError) {
+		return err;
+	}
+
 	auto ex_ofstr = io::OpenOfstream(LogFilePath(), true);
 	if (!ex_ofstr) {
 		return ex_ofstr.error();

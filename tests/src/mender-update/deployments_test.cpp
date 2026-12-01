@@ -16,6 +16,8 @@
 #include <fstream>
 #include <thread>
 
+#include <sys/stat.h>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -1920,6 +1922,19 @@ TEST_F(DeploymentsTests, DeploymentLogTest) {
 				testing::Eq("Testing info deployment logging"),
 				testing::Eq("Testing error deployment logging")));
 	}
+}
+
+TEST_F(DeploymentsTests, DeploymentLogPermissionsTest) {
+	deps::DeploymentLog dlog {test_state_dir.Path(), "1"};
+	auto err = dlog.BeginLogging();
+	ASSERT_EQ(err, error::NoError) << err.String();
+	mlog::Info("Testing deployment log permissions");
+	dlog.FinishLogging();
+
+	struct stat st;
+	auto log_path = path::Join(test_state_dir.Path(), "deployments.0000.1.log");
+	ASSERT_EQ(stat(log_path.c_str(), &st), 0);
+	EXPECT_EQ(st.st_mode & 0777, 0600);
 }
 
 TEST_F(DeploymentsTests, DeploymentLogScopedTest) {

@@ -179,6 +179,8 @@ add_library(common_log STATIC)
 target_compile_options(common_log PRIVATE ${PLATFORM_SPECIFIC_COMPILE_OPTIONS})
 target_sources(common_log PRIVATE log/platform/boost/boost_log.cpp)
 target_link_libraries(common_log PUBLIC common_error Boost::log)
+# Note: common_path itself links to common_log. This cycle is fine for STATIC libraries.
+target_link_libraries(common_log PRIVATE common_path)
 
 add_library(common_processes STATIC processes/processes.cpp)
 target_compile_options(common_processes PRIVATE ${PLATFORM_SPECIFIC_COMPILE_OPTIONS})
