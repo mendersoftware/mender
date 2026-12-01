@@ -16,6 +16,7 @@
 #define MENDER_UPDATE_DAEMON_CONTEXT_HPP
 
 #include <memory>
+#include <set>
 
 #include <common/error.hpp>
 #include <common/events.hpp>
@@ -67,6 +68,18 @@ namespace update_module = mender::update::update_module::v3;
 // increase the version number once the format of StateData is changed
 // StateDataVersion = 2 was introduced in Mender 2.0.0.
 extern const int kStateDataVersion;
+
+// The states a deployment can be paused before, see the PauseBefore config option.
+enum class PauseBefore {
+	Download,
+	ArtifactInstall,
+	ArtifactReboot,
+	ArtifactCommit,
+};
+
+// Returns an error if `pause_before` contains a state we can't pause before.
+expected::expected<set<PauseBefore>, error::Error> ParsePauseBefore(
+	const vector<string> &pause_before);
 
 struct ArtifactSource {
 	string uri;
@@ -181,6 +194,9 @@ public:
 
 	events::Timer deployment_timer;
 	events::Timer inventory_timer;
+
+	// Parsed from the PauseBefore config option.
+	set<PauseBefore> pause_before;
 
 	struct {
 		unique_ptr<StateData> state_data;

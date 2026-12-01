@@ -394,6 +394,12 @@ ExpectedBool MenderConfigFromFile::LoadFile(const string &path) {
 		}
 	}
 
+	const auto e_states = cfg_json.Get("PauseBefore").and_then(json::ToStringVector);
+	if (e_states) {
+		this->pause_before = e_states.value();
+		applied = true;
+	}
+
 	return applied;
 }
 

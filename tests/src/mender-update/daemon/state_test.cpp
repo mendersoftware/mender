@@ -4440,6 +4440,19 @@ TEST(StateTest, UpdateControlCleanup) {
 	EXPECT_EQ(exp_data.error().code, kvdb::MakeError(kvdb::KeyError, "").code);
 }
 
+TEST(StateTest, ParsePauseBefore) {
+	EXPECT_EQ(ParsePauseBefore({"Download"}).value(), (set<PauseBefore> {PauseBefore::Download}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactInstall"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactInstall}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactReboot"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactReboot}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactCommit"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactCommit}));
+}
+
 
 TEST(DBSchemaMigrationTest, TestFromVersion1To2) {
 	// Setup

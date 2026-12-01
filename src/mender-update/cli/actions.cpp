@@ -314,6 +314,12 @@ error::Error DaemonAction::Execute(context::MenderContext &main_context) {
 	daemon::Context ctx(main_context, event_loop);
 	error::Error err;
 
+	auto pause_before = daemon::ParsePauseBefore(main_context.GetConfig().pause_before);
+	if (!pause_before) {
+		return pause_before.error();
+	}
+	ctx.pause_before = pause_before.value();
+
 #if not defined(MENDER_USE_DBUS) and defined(MENDER_EMBED_MENDER_AUTH)
 	// Passphrase is not currently supported when launching from mender-update cli.
 	auto key_store = mender::auth::cli::KeystoreFromConfig(ctx.mender_context.GetConfig(), "");
