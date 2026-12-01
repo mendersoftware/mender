@@ -5,6 +5,9 @@
     "github>mendersoftware/mendertesting//renovate/common.json5"
   ],
 
+  "reviewers": ["team:client-dependabot-reviewers"],
+  "reviewersFromCodeOwners": false,
+
   "baseBranchPatterns": ["master", "5.1.x", "5.2.x"],
 
   "packageRules": [
