@@ -75,6 +75,11 @@ error::Error FileDelete(const string &path);
 
 expected::ExpectedInt FileCreate(const string &path, vector<Perms> perms);
 
+// Makes sure the file at `path` exists and, if it is a regular file, is only
+// readable and writable by the owner (0600). An existing file is not truncated
+// and other file types (devices, FIFOs,...) are left untouched.
+error::Error PrepareProtectedFile(const string &path);
+
 error::Error DeleteRecursively(const string &path);
 
 expected::ExpectedBool IsExecutable(const string &path, const bool warn = true);
