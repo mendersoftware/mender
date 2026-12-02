@@ -108,6 +108,16 @@ private:
 	http::ExponentialBackoff backoff_;
 };
 
+// Holds the deployment if `state` is listed in the PauseBefore config option.
+class PauseBeforeState : virtual public StateType {
+public:
+	PauseBeforeState(PauseBefore state);
+	void OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) override;
+
+private:
+	const PauseBefore state_;
+};
+
 class SaveState : virtual public StateType {
 public:
 	// Sub states should implement OnEnterSaveState instead, since we do state saving in

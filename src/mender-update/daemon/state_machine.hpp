@@ -72,6 +72,10 @@ private:
 	ScheduleNextPollState schedule_poll_for_deployment_state_;
 	SubmitInventoryState submit_inventory_state_;
 	PollForDeploymentState poll_for_deployment_state_;
+	PauseBeforeState pause_before_download_state_;
+	PauseBeforeState pause_before_install_state_;
+	PauseBeforeState pause_before_reboot_state_;
+	PauseBeforeState pause_before_commit_state_;
 	SendStatusUpdateState send_download_status_state_;
 	UpdateDownloadState update_download_state_;
 	UpdateDownloadCancelState update_download_cancel_state_;

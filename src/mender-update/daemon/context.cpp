@@ -57,6 +57,10 @@ expected::expected<set<PauseBefore>, error::Error> ParsePauseBefore(
 	return states;
 }
 
+string PauseBeforeString(PauseBefore state) {
+	return kPauseBeforeStates[static_cast<size_t>(state)];
+}
+
 ExpectedStateData ApiResponseJsonToStateData(const json::Json &json) {
 	StateData data;
 

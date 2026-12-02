@@ -25,6 +25,7 @@
 #include <common/io.hpp>
 #include <common/json.hpp>
 #include <common/key_value_database.hpp>
+#include <common/optional.hpp>
 
 #include <artifact/artifact.hpp>
 
@@ -80,6 +81,8 @@ enum class PauseBefore {
 // Returns an error if `pause_before` contains a state we can't pause before.
 expected::expected<set<PauseBefore>, error::Error> ParsePauseBefore(
 	const vector<string> &pause_before);
+
+string PauseBeforeString(PauseBefore state);
 
 struct ArtifactSource {
 	string uri;
@@ -210,6 +213,9 @@ public:
 		bool rollback_failed {false};
 
 		bool download_with_sizes {false};
+
+		// The state the deployment is paused before, if it is paused.
+		optional<PauseBefore> paused_before;
 
 		unique_ptr<deployments::DeploymentLog> logger;
 	} deployment;
