@@ -36,6 +36,31 @@ const int kStateDataVersion = 2;
 // update will be forcefully aborted. This can happen if we are in a reboot loop, for example.
 const int kMaxStateDataStoreCount = 28;
 
+// Must be in the same order as the PauseBefore enum.
+static const vector<string> kPauseBeforeStates {
+	"Download", "ArtifactInstall", "ArtifactReboot", "ArtifactCommit"};
+
+expected::expected<set<PauseBefore>, error::Error> ParsePauseBefore(
+	const vector<string> &pause_before) {
+	set<PauseBefore> states;
+	for (const auto &state : pause_before) {
+		auto it = find(kPauseBeforeStates.begin(), kPauseBeforeStates.end(), state);
+		if (it == kPauseBeforeStates.end()) {
+			return expected::unexpected(
+				main_context::MakeError(
+					main_context::ValueError,
+					"Invalid PauseBefore value '" + state
+						+ "', must be one of: " + common::JoinStrings(kPauseBeforeStates, ", ")));
+		}
+		states.insert(static_cast<PauseBefore>(it - kPauseBeforeStates.begin()));
+	}
+	return states;
+}
+
+string PauseBeforeString(PauseBefore state) {
+	return kPauseBeforeStates[static_cast<size_t>(state)];
+}
+
 ExpectedStateData ApiResponseJsonToStateData(const json::Json &json) {
 	StateData data;
 

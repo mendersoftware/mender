@@ -113,6 +113,7 @@ struct StateTransitionsTestCase {
 	// Set it to the string that the database should contain.
 	string update_control_string;
 	int stop_after_n_deployments {1};
+	set<PauseBefore> pause_before;
 };
 
 
@@ -3227,6 +3228,80 @@ vector<StateTransitionsTestCase> GenerateStateTransitionsTestCases() {
 			.spont_reboot_states = {"ArtifactReboot"},
 			.update_control_string = R"({"something_update_control_related":true})",
 		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_Download",
+			// Still paused, so the old artifact remains installed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::Download},
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactInstall",
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+				},
+			.status_log =
+				{
+					"downloading",
+				},
+			// Still paused, so the old artifact remains installed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactInstall},
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactReboot",
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+				},
+			// Still paused, so the old artifact remains installed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactReboot},
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactCommit",
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+				},
+			// Still paused, so the old artifact remains installed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactCommit},
+		},
 	};
 }
 
@@ -3793,6 +3868,7 @@ void StateTransitionsTestSubProcess(
 		mtesting::TestEventLoop event_loop;
 
 		Context ctx(*main_context, event_loop);
+		ctx.pause_before = test.GetParam().pause_before;
 
 		// Avoid waiting by setting a short retry time.
 		chrono::milliseconds retry_time = chrono::milliseconds(1);
@@ -3818,6 +3894,20 @@ void StateTransitionsTestSubProcess(
 		} else {
 			state_machine.StopAfterDeployment();
 		}
+
+		// A paused deployment holds forever, so stop as soon as it pauses.
+		events::Timer pause_check(event_loop);
+		function<void(error::Error)> stop_when_paused = [&](error::Error) {
+			if (ctx.deployment.paused_before) {
+				event_loop.Stop();
+			} else {
+				pause_check.AsyncWait(chrono::milliseconds(10), stop_when_paused);
+			}
+		};
+		if (!test.GetParam().pause_before.empty()) {
+			pause_check.AsyncWait(chrono::milliseconds(10), stop_when_paused);
+		}
+
 		err = state_machine.Run();
 		ASSERT_IN_DEATH_TEST(err == error::NoError) << err.String();
 	}
@@ -4438,6 +4528,19 @@ TEST(StateTest, UpdateControlCleanup) {
 	exp_data = db.Read(main_context.update_control_maps);
 	ASSERT_FALSE(exp_data);
 	EXPECT_EQ(exp_data.error().code, kvdb::MakeError(kvdb::KeyError, "").code);
+}
+
+TEST(StateTest, ParsePauseBefore) {
+	EXPECT_EQ(ParsePauseBefore({"Download"}).value(), (set<PauseBefore> {PauseBefore::Download}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactInstall"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactInstall}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactReboot"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactReboot}));
+	EXPECT_EQ(
+		ParsePauseBefore({"ArtifactCommit"}).value(),
+		(set<PauseBefore> {PauseBefore::ArtifactCommit}));
 }
 
 

@@ -78,6 +78,24 @@ TEST(CliTest, NoAction) {
 	}
 }
 
+TEST(CliTest, DaemonFailsOnInvalidPauseBefore) {
+	mtesting::TemporaryDirectory tmpdir;
+
+	const string conf_file = path::Join(tmpdir.Path(), "mender.conf");
+	{
+		ofstream f(conf_file);
+		f << R"({"PauseBefore": ["ArtifactInstall", "Bogus"]})";
+		ASSERT_TRUE(f.good());
+	}
+
+	mtesting::RedirectStreamOutputs redirect_output;
+	vector<string> args {"--config", conf_file, "--datastore", tmpdir.Path(), "daemon"};
+	EXPECT_EQ(cli::Main(args), 1);
+	EXPECT_EQ(
+		redirect_output.GetCerr(),
+		"Could not fulfill request: Value error: Invalid PauseBefore value 'Bogus', must be one of: Download, ArtifactInstall, ArtifactReboot, ArtifactCommit\n");
+}
+
 TEST(CliTest, ShowArtifact) {
 	mtesting::TemporaryDirectory tmpdir;
 
@@ -537,6 +555,63 @@ Update Module doesn't support rollback. Committing immediately.
 Installed and committed.
 )");
 	EXPECT_EQ(output.GetCerr(), "");
+}
+
+TEST_F(CliTestWithMenderArtifact, InstallIgnoresPauseBefore) {
+	mtesting::TemporaryDirectory tmpdir;
+	string artifact = path::Join(tmpdir.Path(), "artifact.mender");
+	ASSERT_TRUE(PrepareSimpleArtifact(tmpdir.Path(), artifact));
+
+	string update_module = path::Join(tmpdir.Path(), "rootfs-image");
+
+	ASSERT_TRUE(PrepareUpdateModule(update_module, R"(#!/bin/bash
+
+TEST_DIR=")" + tmpdir.Path() + R"("
+
+case "$1" in
+    NeedsArtifactReboot|SupportsRollback)
+        :
+        ;;
+    *)
+        echo "$1" >> $TEST_DIR/call.log
+        ;;
+esac
+
+exit 0
+)"));
+
+	const string conf_file = path::Join(tmpdir.Path(), "mender.conf");
+	{
+		ofstream f(conf_file);
+		f << R"({"PauseBefore": ["Download", "ArtifactInstall", "ArtifactReboot", "ArtifactCommit", "Bogus"]})";
+		ASSERT_TRUE(f.good());
+	}
+
+	{
+		vector<string> args {
+			"--config",
+			conf_file,
+			"--datastore",
+			tmpdir.Path(),
+			"install",
+			artifact,
+		};
+
+		mtesting::RedirectStreamOutputs output;
+		int exit_status = cli::Main(
+			args, [&tmpdir](context::MenderContext &ctx) { SetTestDir(tmpdir.Path(), ctx); });
+		EXPECT_EQ(exit_status, 0) << exit_status;
+		EXPECT_EQ(output.GetCerr(), "");
+	}
+
+	EXPECT_TRUE(
+		mtesting::FileContainsExactly(
+			path::Join(tmpdir.Path(), "call.log"), R"(ProvidePayloadFileSizes
+Download
+ArtifactInstall
+ArtifactCommit
+Cleanup
+)"));
 }
 
 TEST_F(CliTestWithMenderArtifact, InstallAndCommitArtifactCheckProvidesDepends) {

@@ -364,6 +364,21 @@ void PollForDeploymentState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &
 	}
 }
 
+PauseBeforeState::PauseBeforeState(PauseBefore state) :
+	state_ {state} {
+}
+
+void PauseBeforeState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {
+	if (ctx.pause_before.count(state_) == 0) {
+		poster.PostEvent(StateEvent::Success);
+		return;
+	}
+
+	log::Info("Pausing deployment before " + PauseBeforeString(state_));
+	ctx.deployment.paused_before = state_;
+	// No event posted, so the deployment holds here.
+}
+
 void SaveState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {
 	assert(ctx.deployment.state_data);
 

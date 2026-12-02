@@ -194,6 +194,9 @@ public:
 	static constexpr int kRetry_download_count_max = 10000;
 	int retry_download_count = kRetry_download_count_default;
 
+	/** States the daemon pauses a deployment before */
+	vector<string> pause_before;
+
 	/**
 	 * Loads values from the given file and overrides the current values of the
 	 * respective above fields with them.
