@@ -393,6 +393,63 @@ void PauseBeforeState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 	poster.PostEvent(StateEvent::DeploymentPaused);
 }
 
+UpdateKeepPausedState::UpdateKeepPausedState(PauseBefore state) :
+	state_ {state} {
+}
+
+void UpdateKeepPausedState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {
+	// PauseBeforeState saves the pause state after this state, so the database only holds it when
+	// we get here if the pause was restored after a restart. The device may have rebooted while
+	// paused, so a restored pause is not skipped even if it is no longer configured.
+	assert(ctx.deployment.state_data);
+	restored_ = ctx.deployment.state_data->state == PauseBeforeToDbString(state_);
+	if (!restored_ && ctx.pause_before.count(state_) == 0) {
+		poster.PostEvent(StateEvent::Success);
+		return;
+	}
+
+	auto err = ctx.deployment.update_module->AsyncSupportsArtifactKeepPaused(
+		ctx.event_loop, [this, &ctx, &poster](expected::ExpectedBool supported) {
+			if (!supported.has_value()) {
+				HandleResult(poster, supported.error());
+				return;
+			}
+			if (!*supported) {
+				log::Info(
+					"The Update Module does not support ArtifactKeepPaused, a reboot while "
+					"paused may roll back the update");
+				poster.PostEvent(StateEvent::Success);
+				return;
+			}
+
+			// Posted because the next call replaces the state runner that is running this
+			// handler.
+			ctx.event_loop.Post([this, &ctx, &poster]() {
+				log::Debug("Entering ArtifactKeepPaused state");
+
+				auto err = ctx.deployment.update_module->AsyncArtifactKeepPaused(
+					ctx.event_loop,
+					[this, &poster](error::Error err) { HandleResult(poster, err); });
+				if (err != error::NoError) {
+					HandleResult(poster, err);
+				}
+			});
+		});
+	if (err != error::NoError) {
+		HandleResult(poster, err);
+	}
+}
+
+void UpdateKeepPausedState::HandleResult(
+	sm::EventPoster<StateEvent> &poster, const error::Error &err) {
+	if (err != error::NoError && !restored_) {
+		log::Error("A reboot while paused may roll back the update: " + err.String());
+		poster.PostEvent(StateEvent::Success);
+		return;
+	}
+	DefaultStateHandler {poster}(err);
+}
+
 void SaveState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {
 	assert(ctx.deployment.state_data);
 

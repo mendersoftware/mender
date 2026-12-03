@@ -117,6 +117,8 @@ struct StateTransitionsTestCase {
 	// At each pause, restart the daemon this many times, and then once more with the state
 	// removed from PauseBefore, which resumes the deployment.
 	int restarts_when_paused {0};
+	bool keep_paused_supported {false};
+	bool keep_paused_file_tree_missing {false};
 };
 
 
@@ -3422,6 +3424,178 @@ vector<StateTransitionsTestCase> GenerateStateTransitionsTestCases() {
 			.use_non_writable_db_after_n_writes = 4,
 			.pause_before = {PauseBefore::ArtifactInstall},
 		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_all_states_restarted_with_ArtifactKeepPaused",
+			// Called when the reboot or commit pause starts, and on every restart while paused,
+			// including the last one, where the pause is no longer configured.
+			.state_chain =
+				{
+					"Paused_Download",
+					"Paused_Download",
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"Paused_ArtifactInstall",
+					"Paused_ArtifactInstall",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactReboot",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactReboot",
+					"ArtifactKeepPaused",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"ArtifactCommit_Enter_00",
+					"ArtifactCommit",
+					"ArtifactCommit_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+					"installing",
+					"success",
+				},
+			.install_outcome = InstallOutcome::SuccessfulInstall,
+			.pause_before =
+				{
+					PauseBefore::Download,
+					PauseBefore::ArtifactInstall,
+					PauseBefore::ArtifactReboot,
+					PauseBefore::ArtifactCommit,
+				},
+			.restarts_when_paused = 1,
+			.keep_paused_supported = true,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactReboot_restarted_error_in_ArtifactKeepPaused",
+			// The error is ignored when the pause starts, but not after the restart.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactReboot",
+					"ArtifactKeepPaused",
+					"ArtifactRollback_Enter_00",
+					"ArtifactRollback",
+					"ArtifactRollback_Leave_00",
+					"ArtifactRollbackReboot_Enter_00",
+					"ArtifactRollbackReboot",
+					"ArtifactVerifyRollbackReboot",
+					"ArtifactRollbackReboot_Leave_00",
+					"ArtifactFailure_Enter_00",
+					"ArtifactFailure",
+					"ArtifactFailure_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"failure",
+				},
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.error_states = {"ArtifactKeepPaused"},
+			.error_forever = true,
+			.pause_before = {PauseBefore::ArtifactReboot},
+			.restarts_when_paused = 1,
+			.keep_paused_supported = true,
+		},
+
+		StateTransitionsTestCase {
+			.case_name =
+				"Pause_before_ArtifactCommit_restarted_error_in_SupportsArtifactKeepPaused",
+			// The error is ignored when the pause starts, but not after the restart.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+					"Paused_ArtifactCommit",
+					"ArtifactRollback_Enter_00",
+					"ArtifactRollback",
+					"ArtifactRollback_Leave_00",
+					"ArtifactRollbackReboot_Enter_00",
+					"ArtifactRollbackReboot",
+					"ArtifactVerifyRollbackReboot",
+					"ArtifactRollbackReboot_Leave_00",
+					"ArtifactFailure_Enter_00",
+					"ArtifactFailure",
+					"ArtifactFailure_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+					"failure",
+				},
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.error_states = {"SupportsArtifactKeepPaused"},
+			.error_forever = true,
+			.pause_before = {PauseBefore::ArtifactCommit},
+			.restarts_when_paused = 1,
+			.keep_paused_supported = true,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactCommit_file_tree_missing_in_ArtifactKeepPaused",
+			// ArtifactKeepPaused fails before the Update Module process starts. Pauses anyway.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+				},
+			// Still paused, so the update is not committed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactCommit},
+			.keep_paused_supported = true,
+			.keep_paused_file_tree_missing = true,
+		},
 	};
 }
 
@@ -3517,8 +3691,8 @@ void MakeTestUpdateModule(
 
 	f << R"(#!/bin/bash
 case "$1" in
-    SupportsRollback|NeedsArtifactReboot)
-        # Ignore these two, they are not important for the flow.
+    SupportsRollback|NeedsArtifactReboot|SupportsArtifactKeepPaused)
+        # Ignore these, they are not important for the flow.
         ;;
     *)
         echo "$1" >> )"
@@ -3540,7 +3714,20 @@ if [ "$1" = "ProvidePayloadFileSizes" ]; then
     echo )"
 	  << ProvideFileSizesToString(test_case.provide_file_sizes) << R"(
 fi
+
+if [ "$1" = "SupportsArtifactKeepPaused" ]; then
+    echo )"
+	  << (test_case.keep_paused_supported ? "Yes" : "No") << R"(
+fi
 )";
+
+	if (test_case.keep_paused_file_tree_missing) {
+		f << R"(
+if [ "$1" = "SupportsArtifactKeepPaused" ]; then
+    rm -rf "$2"
+fi
+)";
+	}
 
 	// Kill parent (mender) in specified state
 	for (auto &state : test_case.spont_reboot_states) {
@@ -4667,6 +4854,7 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 	// Missing for the first run, populated before the restarts below.
 	const string rootfs_scripts_dir = path::Join(tmpdir.Path(), "rootfs-scripts");
 	config.paths.SetRootfsScriptsPath(rootfs_scripts_dir);
+	config.paths.SetModulesPath(tmpdir.Path());
 	context::MenderContext main_context {config};
 	auto err = main_context.Initialize();
 	ASSERT_EQ(err, error::NoError);
@@ -4735,6 +4923,12 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 		fs::permissions(script_path, fs::perms::owner_all);
 	}
 
+	// The restored pauses before ArtifactReboot and ArtifactCommit call the Update Module.
+	WriteNoopUpdateModule(tmpdir.Path(), "test-module");
+	ASSERT_TRUE(
+		fs::create_directories(
+			path::Join(config.paths.GetModulesWorkPath(), "payloads", "0000", "tree")));
+
 	for (auto state :
 		 {PauseBefore::Download,
 		  PauseBefore::ArtifactInstall,
@@ -4743,6 +4937,7 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 		SCOPED_TRACE(PauseBeforeString(state));
 		auto state_data = *ctx.deployment.state_data;
 		state_data.state = PauseBeforeToDbString(state);
+		state_data.update_info.artifact.payload_types = {"test-module"};
 		ASSERT_EQ(ctx.SaveDeploymentStateData(state_data), error::NoError);
 		fs::remove(script_log);
 

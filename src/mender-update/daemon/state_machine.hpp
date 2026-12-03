@@ -79,6 +79,8 @@ private:
 	EmptyState paused_state_;
 	ScheduleNextPollState schedule_inv_paused_state_;
 	SubmitInventoryState submit_inv_paused_state_;
+	UpdateKeepPausedState keep_paused_before_reboot_state_;
+	UpdateKeepPausedState keep_paused_before_commit_state_;
 	SendStatusUpdateState send_download_status_state_;
 	UpdateDownloadState update_download_state_;
 	UpdateDownloadCancelState update_download_cancel_state_;
