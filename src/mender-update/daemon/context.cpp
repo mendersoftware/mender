@@ -155,6 +155,29 @@ update_module::ExpectedRebootAction DbStringToNeedsReboot(const string &str) {
 	}
 }
 
+// Database keys
+const string Context::kUpdateStatePauseBeforeDownload = "pause-before-download";
+const string Context::kUpdateStatePauseBeforeArtifactInstall = "pause-before-install";
+const string Context::kUpdateStatePauseBeforeArtifactReboot = "pause-before-reboot";
+const string Context::kUpdateStatePauseBeforeArtifactCommit = "pause-before-commit";
+
+string PauseBeforeToDbString(PauseBefore state) {
+	switch (state) {
+	case PauseBefore::Download:
+		return Context::kUpdateStatePauseBeforeDownload;
+	case PauseBefore::ArtifactInstall:
+		return Context::kUpdateStatePauseBeforeArtifactInstall;
+	case PauseBefore::ArtifactReboot:
+		return Context::kUpdateStatePauseBeforeArtifactReboot;
+	case PauseBefore::ArtifactCommit:
+		return Context::kUpdateStatePauseBeforeArtifactCommit;
+	default:
+		// Should not happen.
+		assert(false);
+		return "pause-before-unknown";
+	}
+}
+
 void StateData::FillUpdateDataFromArtifact(artifact::PayloadHeaderView &view) {
 	auto &artifact = update_info.artifact;
 	auto &header = view.header;

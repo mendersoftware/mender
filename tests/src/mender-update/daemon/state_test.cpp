@@ -114,6 +114,9 @@ struct StateTransitionsTestCase {
 	string update_control_string;
 	int stop_after_n_deployments {1};
 	set<PauseBefore> pause_before;
+	// At each pause, restart the daemon this many times, and then once more with the state
+	// removed from PauseBefore, which resumes the deployment.
+	int restarts_when_paused {0};
 };
 
 
@@ -3302,6 +3305,123 @@ vector<StateTransitionsTestCase> GenerateStateTransitionsTestCases() {
 			.install_outcome = InstallOutcome::SuccessfulRollback,
 			.pause_before = {PauseBefore::ArtifactCommit},
 		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_all_states_restarted",
+			.state_chain =
+				{
+					"Paused_Download",
+					"Paused_Download",
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"Paused_ArtifactInstall",
+					"Paused_ArtifactInstall",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"Paused_ArtifactReboot",
+					"Paused_ArtifactReboot",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"ArtifactCommit_Enter_00",
+					"ArtifactCommit",
+					"ArtifactCommit_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+					"installing",
+					"success",
+				},
+			.install_outcome = InstallOutcome::SuccessfulInstall,
+			.pause_before =
+				{
+					PauseBefore::Download,
+					PauseBefore::ArtifactInstall,
+					PauseBefore::ArtifactReboot,
+					PauseBefore::ArtifactCommit,
+				},
+			.restarts_when_paused = 1,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactCommit_restarted_many_times",
+			// Restarts while paused don't count as a state loop.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"Paused_ArtifactCommit",
+					"ArtifactCommit_Enter_00",
+					"ArtifactCommit",
+					"ArtifactCommit_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+					"installing",
+					"success",
+				},
+			.install_outcome = InstallOutcome::SuccessfulInstall,
+			.pause_before = {PauseBefore::ArtifactCommit},
+			.restarts_when_paused = 14,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactInstall_non_writable_database",
+			// Pauses even if the pause can't be saved.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+				},
+			.status_log =
+				{
+					"downloading",
+				},
+			// Still paused, so the old artifact remains installed.
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			// The pause is the first write that fails.
+			.use_non_writable_db_after_n_writes = 4,
+			.pause_before = {PauseBefore::ArtifactInstall},
+		},
 	};
 }
 
@@ -3819,6 +3939,13 @@ private:
 	NonWritableDb test_db_;
 };
 
+// How many times the daemon has been restarted at the pause before `state`.
+static int RestartsWhenPaused(const string &tmpdir, PauseBefore state) {
+	int restarts = 0;
+	ifstream(path::Join(tmpdir, "restarts-" + PauseBeforeString(state))) >> restarts;
+	return restarts;
+}
+
 void StateTransitionsTestSubProcess(
 	const string &tmpdir, const StateDeathTest &test, const string &status_log_path) {
 	// Make sure everything is destroyed before calling exit() below. This is important due to
@@ -3877,6 +4004,21 @@ void StateTransitionsTestSubProcess(
 		}
 		StateMachine state_machine(ctx, event_loop, retry_time);
 		state_machine.LoadStateFromDb();
+		for (auto state : test.GetParam().pause_before) {
+			const int restarts = RestartsWhenPaused(tmpdir, state);
+			if (restarts > 0) {
+				// Killed at a pause, so the pause must be restored from the database. Without
+				// this, a new poll that pauses before Download again would look the same.
+				ASSERT_IN_DEATH_TEST(
+					ctx.deployment.state_data
+					&& common::StartsWith<string>(
+						ctx.deployment.state_data->state, "pause-before-"));
+			}
+			if (restarts > test.GetParam().restarts_when_paused) {
+				// Resumed, see restarts_when_paused.
+				ctx.pause_before.erase(state);
+			}
+		}
 
 		ctx.inventory_client = make_shared<NoopInventoryClient>();
 		ctx.deployment_client = make_shared<TestDeploymentClient>(
@@ -3899,6 +4041,15 @@ void StateTransitionsTestSubProcess(
 		events::Timer pause_check(event_loop);
 		function<void(error::Error)> stop_when_paused = [&](error::Error) {
 			if (ctx.deployment.paused_before) {
+				if (test.GetParam().restarts_when_paused > 0) {
+					const auto state = ctx.deployment.paused_before.value();
+					ofstream(path::Join(tmpdir, "state.log"), ios::app)
+						<< "Paused_" << PauseBeforeString(state) << "\n";
+					const int restarts = RestartsWhenPaused(tmpdir, state);
+					ofstream(path::Join(tmpdir, "restarts-" + PauseBeforeString(state)))
+						<< restarts + 1;
+					raise(SIGKILL);
+				}
 				event_loop.Stop();
 			} else {
 				pause_check.AsyncWait(chrono::milliseconds(10), stop_when_paused);

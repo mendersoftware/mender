@@ -465,6 +465,25 @@ void StateMachine::LoadStateFromDb() {
 			deployment_tracking_.states_.SetState(deployment_tracking_.failure_state_);
 		}
 
+	} else if (state == ctx_.kUpdateStatePauseBeforeDownload) {
+		// Restarted while paused, so pause again. Same for the pauses below.
+		main_states_.SetState(pause_before_download_state_);
+		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
+
+	} else if (state == ctx_.kUpdateStatePauseBeforeArtifactInstall) {
+		main_states_.SetState(pause_before_install_state_);
+		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
+
+	} else if (state == ctx_.kUpdateStatePauseBeforeArtifactReboot) {
+		// For now also after a device reboot, even if the bootloader has switched or rolled
+		// back the update by then (MEN-10364). Same for the commit pause below.
+		main_states_.SetState(pause_before_reboot_state_);
+		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
+
+	} else if (state == ctx_.kUpdateStatePauseBeforeArtifactCommit) {
+		main_states_.SetState(pause_before_commit_state_);
+		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
+
 	} else {
 		// All other states trigger a rollback.
 		main_states_.SetState(update_check_rollback_state_);

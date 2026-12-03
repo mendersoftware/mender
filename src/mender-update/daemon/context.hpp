@@ -114,6 +114,8 @@ expected::ExpectedBool DbStringToSupportsRollback(const string &str);
 string NeedsRebootToDbString(update_module::RebootAction action);
 update_module::ExpectedRebootAction DbStringToNeedsReboot(const string &str);
 
+string PauseBeforeToDbString(PauseBefore state);
+
 struct UpdateInfo {
 	ArtifactData artifact;
 	string id;
@@ -233,6 +235,10 @@ public:
 	static const string kUpdateStateArtifactFailure;
 	static const string kUpdateStateCleanup;
 	static const string kUpdateStateStatusReportRetry;
+	static const string kUpdateStatePauseBeforeDownload;
+	static const string kUpdateStatePauseBeforeArtifactInstall;
+	static const string kUpdateStatePauseBeforeArtifactReboot;
+	static const string kUpdateStatePauseBeforeArtifactCommit;
 
 	static const string kUpdateStateUpdateAfterFirstCommit;
 	static const string kUpdateStateVerifyRollbackReboot;

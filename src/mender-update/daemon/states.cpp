@@ -375,6 +375,20 @@ void PauseBeforeState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 	}
 
 	log::Info("Pausing deployment before " + PauseBeforeString(state_));
+
+	// Saved so that a restart pauses again instead of taking the power loss path. Every
+	// restart loads and saves the state data, so don't let pauses count as a state loop.
+	// A pause that lasts too long will be ended by the pause timeout instead (MEN-9684).
+	assert(ctx.deployment.state_data);
+	auto &state_data = *ctx.deployment.state_data;
+	state_data.state = PauseBeforeToDbString(state_);
+	state_data.update_info.state_data_store_count = 0;
+	auto err = ctx.SaveDeploymentStateData(state_data);
+	if (err != error::NoError) {
+		// Pause anyway, the pause just won't survive a restart.
+		log::Error(err.String());
+	}
+
 	ctx.deployment.paused_before = state_;
 	// No event posted, so the deployment holds here.
 }
