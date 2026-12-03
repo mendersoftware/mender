@@ -57,6 +57,22 @@ void HTTPClient::AsyncCall(
 	// different handler using the copy instead of the original OutgoingRequest
 	// given.
 	auto reauth_req = make_shared<APIRequest>(*req);
+
+	// 413 and 429 are handled by the header handler. Don't call the body
+	// handler for them, neither for the first request nor for the request
+	// repeated after reauthentication, otherwise the same response is reported
+	// twice.
+	body_handler = [body_handler](http::ExpectedIncomingResponsePtr ex_resp) {
+		if (ex_resp) {
+			auto status = ex_resp.value()->GetStatusCode();
+			if (status == http::StatusRequestBodyTooLarge
+				|| status == http::StatusTooManyRequests) {
+				return;
+			}
+		}
+		body_handler(ex_resp);
+	};
+
 	auto reauthenticated_handler =
 		[this, reauth_req, header_handler, body_handler](auth::ExpectedAuthData ex_auth_data) {
 			if (!ex_auth_data) {
@@ -130,17 +146,12 @@ void HTTPClient::AsyncCall(
 				authenticator_.WithToken(reauthenticated_handler);
 			},
 			[body_handler](http::ExpectedIncomingResponsePtr ex_resp) {
-				if (!ex_resp) {
-					body_handler(ex_resp);
+				// 401 is handled by the header handler above (reauthenticate and
+				// repeat the request). Don't call the body handler.
+				if (ex_resp && ex_resp.value()->GetStatusCode() == http::StatusUnauthorized) {
 					return;
 				}
-				auto resp = ex_resp.value();
-				auto status = resp->GetStatusCode();
-				// 401, 413, and 429 handled by the header handler. Don't call the body handler.
-				if (status != http::StatusUnauthorized && status != http::StatusRequestBodyTooLarge
-					&& status != http::StatusTooManyRequests) {
-					body_handler(ex_resp);
-				}
+				body_handler(ex_resp);
 			});
 		if (err != error::NoError) {
 			log::Error("Failed to schedule an HTTP request with an existing new token");
