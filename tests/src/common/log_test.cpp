@@ -20,6 +20,8 @@
 
 #include <fstream>
 
+#include <sys/stat.h>
+
 
 using namespace std;
 namespace error = mender::common::error;
@@ -159,6 +161,29 @@ TEST_F(FileLogTestEnv, SetupFileLogging) {
 	std::getline(test_log, line);
 	EXPECT_THAT(line, testing::HasSubstr("severity=error"));
 	EXPECT_THAT(line, testing::HasSubstr(R"(msg="error test message")"));
+}
+
+TEST_F(FileLogTestEnv, SetupFileLoggingPermissions) {
+	namespace log = mender::common::log;
+
+	// New file
+	string new_log = logs_dir.Path() + "/new.log";
+	auto err = log::SetupFileLogging(new_log);
+	ASSERT_EQ(err, error::NoError) << err.String();
+	struct stat st;
+	ASSERT_EQ(stat(new_log.c_str(), &st), 0);
+	EXPECT_EQ(st.st_mode & 0777, 0600);
+
+	// Pre-existing file with too open permissions
+	string existing_log = logs_dir.Path() + "/existing.log";
+	{
+		std::ofstream f(existing_log);
+	}
+	ASSERT_EQ(chmod(existing_log.c_str(), 0644), 0);
+	err = log::SetupFileLogging(existing_log);
+	ASSERT_EQ(err, error::NoError) << err.String();
+	ASSERT_EQ(stat(existing_log.c_str(), &st), 0);
+	EXPECT_EQ(st.st_mode & 0777, 0600);
 }
 
 TEST(BadFileLogTest, SetupBadFileLogging) {
