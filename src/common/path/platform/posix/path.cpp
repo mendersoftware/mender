@@ -15,6 +15,8 @@
 #include <common/path.hpp>
 
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <filesystem>
@@ -55,6 +57,32 @@ expected::ExpectedInt FileCreate(const string &path, vector<Perms> perms) {
 		error::Error(
 			std::generic_category().default_error_condition(err),
 			"Failed to create file '" + path + "': " + strerror(err)));
+}
+
+error::Error PrepareProtectedFile(const string &path) {
+	// Create the file with the right mode right away to avoid a window where it
+	// would be accessible by others because of the umask.
+	int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
+	if (fd < 0) {
+		int err = errno;
+		return error::Error(
+			std::generic_category().default_error_condition(err),
+			"Failed to open file '" + path + "': " + strerror(err));
+	}
+
+	// The file may have already existed with different permissions. Only touch
+	// regular files, though, not things like /dev/null or a terminal.
+	struct stat st;
+	if ((fstat(fd, &st) != 0) || (S_ISREG(st.st_mode) && (fchmod(fd, S_IRUSR | S_IWUSR) != 0))) {
+		int err = errno;
+		close(fd);
+		return error::Error(
+			std::generic_category().default_error_condition(err),
+			"Failed to set permissions on file '" + path + "': " + strerror(err));
+	}
+	close(fd);
+
+	return error::NoError;
 }
 
 error::Error DataSyncRecursively(const string &dir) {

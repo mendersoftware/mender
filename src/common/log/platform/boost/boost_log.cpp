@@ -31,6 +31,7 @@
 #include <fstream>
 #include <common/error.hpp>
 #include <common/expected.hpp>
+#include <common/path.hpp>
 
 namespace mender {
 namespace common {
@@ -191,6 +192,12 @@ void SetLevel(LogLevel level) {
 error::Error SetupFileLogging(const string &log_file_path, bool exclusive) {
 	typedef sinks::synchronous_sink<sinks::text_ostream_backend> text_sink;
 	boost::shared_ptr<text_sink> sink = boost::make_shared<text_sink>();
+
+	// Make sure the log file is only accessible by the owner.
+	auto err = mender::common::path::PrepareProtectedFile(log_file_path);
+	if (err != error::NoError) {
+		return MakeError(LogErrorCode::LogFileError, err.message);
+	}
 
 	// Add a stream to write log to
 	auto log_stream = boost::make_shared<std::ofstream>();
