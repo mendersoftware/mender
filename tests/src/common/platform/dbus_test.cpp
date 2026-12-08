@@ -45,20 +45,24 @@ TEST_F(DBusClientTests, DBusClientTrivialTest) {
 
 	bool reply_handler_called {false};
 	bool signal_handler_called {false};
+	dbus::DBusServer server {loop, "io.mender.Test"};
 	dbus::DBusClient client {loop};
 
-	// Fortunately, NameAcquired is always emitted and sent our way once we
-	// connect.
 	auto err = client.RegisterSignalHandler<expected::ExpectedString>(
-		"org.freedesktop.DBus",
-		"NameAcquired",
+		"io.mender.Test.TestIface",
+		"TestSignal",
 		[&loop, &reply_handler_called, &signal_handler_called](expected::ExpectedString ex_value) {
 			EXPECT_TRUE(ex_value);
 			signal_handler_called = true;
 			if (reply_handler_called) {
 				loop.Stop();
 			}
-		});
+		},
+		"io.mender.Test");
+	EXPECT_EQ(err, error::NoError);
+
+	err = server.EmitSignal<string>(
+		"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestSignal", "test signal value");
 	EXPECT_EQ(err, error::NoError);
 
 	err = client.CallMethod<expected::ExpectedString>(
@@ -69,8 +73,7 @@ TEST_F(DBusClientTests, DBusClientTrivialTest) {
 		[&loop, &reply_handler_called, &signal_handler_called](expected::ExpectedString reply) {
 			EXPECT_TRUE(reply);
 			reply_handler_called = true;
-			// the signal should have arrived first, but let's be a bit more
-			// careful
+			// the signal and the reply can arrive in either order
 			if (signal_handler_called) {
 				loop.Stop();
 			}
@@ -86,23 +89,28 @@ TEST_F(DBusClientTests, DBusClientSignalUnregisterTest) {
 
 	bool reply_handler_called {false};
 	bool signal_handler_called {false};
+	dbus::DBusServer server {loop, "io.mender.Test"};
 	dbus::DBusClient client {loop};
 
-	// Fortunately, NameAcquired is always emitted and sent our way once we
-	// connect.
 	auto err = client.RegisterSignalHandler<expected::ExpectedString>(
-		"org.freedesktop.DBus",
-		"NameAcquired",
+		"io.mender.Test.TestIface",
+		"TestSignal",
 		[&loop, &reply_handler_called, &signal_handler_called](expected::ExpectedString ex_value) {
 			EXPECT_TRUE(ex_value);
 			signal_handler_called = true;
 			if (reply_handler_called) {
 				loop.Stop();
 			}
-		});
+		},
+		"io.mender.Test");
 	EXPECT_EQ(err, error::NoError);
 
-	client.UnregisterSignalHandler("org.freedesktop.DBus", "NameAcquired");
+	err = client.UnregisterSignalHandler("io.mender.Test.TestIface", "TestSignal");
+	EXPECT_EQ(err, error::NoError);
+
+	err = server.EmitSignal<string>(
+		"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestSignal", "test signal value");
+	EXPECT_EQ(err, error::NoError);
 
 	events::Timer timer {loop};
 	err = client.CallMethod<expected::ExpectedString>(
@@ -113,8 +121,7 @@ TEST_F(DBusClientTests, DBusClientSignalUnregisterTest) {
 		[&loop, &timer, &reply_handler_called](expected::ExpectedString reply) {
 			EXPECT_TRUE(reply);
 			reply_handler_called = true;
-			// give the signal some extra time to be delivered (it should have
-			// come already, but just in case)
+			// give the signal time to arrive (if it was going to)
 			timer.AsyncWait(chrono::seconds {1}, [&loop](error::Error err) { loop.Stop(); });
 		});
 	EXPECT_EQ(err, error::NoError);
@@ -132,9 +139,10 @@ TEST_F(DBusClientTests, DBusClientRegisterStringPairSignalTest) {
 	// just check we can do this, we cannot easily trigger a signal with such
 	// signature
 	auto err = client.RegisterSignalHandler<dbus::ExpectedStringPair>(
-		"org.freedesktop.DBus", "NonExistingSignal", [](dbus::ExpectedStringPair ex_value) {
-			EXPECT_TRUE(ex_value);
-		});
+		"org.freedesktop.DBus",
+		"NonExistingSignal",
+		[](dbus::ExpectedStringPair ex_value) { EXPECT_TRUE(ex_value); },
+		"org.freedesktop.DBus");
 	EXPECT_EQ(err, error::NoError);
 
 	err = client.CallMethod<expected::ExpectedString>(
@@ -279,7 +287,8 @@ TEST_F(DBusServerTests, DBusServerBasicSignalTest) {
 			ASSERT_TRUE(ex_value);
 			EXPECT_EQ(ex_value.value(), "test signal value");
 			loop.Stop();
-		});
+		},
+		"io.mender.Test");
 	EXPECT_EQ(err, error::NoError);
 
 	err = server.EmitSignal<string>(
@@ -288,4 +297,57 @@ TEST_F(DBusServerTests, DBusServerBasicSignalTest) {
 
 	loop.Run();
 	EXPECT_TRUE(signal_handler_called);
+}
+
+class DirectSignalDBusClient : public dbus::DBusClient {
+public:
+	using DBusClient::DBusClient;
+
+	// Sends the test signal to this client only, instead of broadcasting it.
+	void SendDirectSignal() {
+		DBusMessage *msg = dbus_message_new_signal(
+			"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestSignal");
+		dbus_message_set_destination(msg, dbus_bus_get_unique_name(dbus_conn_.get()));
+		dbus_connection_send(dbus_conn_.get(), msg, nullptr);
+		dbus_message_unref(msg);
+	}
+};
+
+TEST_F(DBusClientTests, DBusClientSignalSenderTest) {
+	mtesting::TestEventLoop loop;
+
+	dbus::DBusServer server {loop, "io.mender.Test"};
+	dbus::DBusServer other_server {loop, "io.mender.Other"};
+
+	vector<string> received;
+	DirectSignalDBusClient client {loop};
+	auto err = client.RegisterSignalHandler<expected::ExpectedString>(
+		"io.mender.Test.TestIface",
+		"TestSignal",
+		[&received](expected::ExpectedString ex_value) {
+			ASSERT_TRUE(ex_value);
+			received.push_back(ex_value.value());
+		},
+		"io.mender.Test");
+	EXPECT_EQ(err, error::NoError);
+
+	// An empty sender is rejected.
+	err = client.RegisterSignalHandler<expected::ExpectedString>(
+		"io.mender.Test.TestIface", "OtherSignal", [](expected::ExpectedString) {}, "");
+	EXPECT_NE(err, error::NoError);
+
+	// Only the broadcast from "io.mender.Test" should reach the handler.
+	err = other_server.EmitSignal<string>(
+		"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestSignal", "other");
+	EXPECT_EQ(err, error::NoError);
+	client.SendDirectSignal();
+	err = server.EmitSignal<string>(
+		"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestSignal", "expected");
+	EXPECT_EQ(err, error::NoError);
+
+	// give the other signals time to arrive (if they were going to)
+	events::Timer timer {loop};
+	timer.AsyncWait(chrono::seconds {1}, [&loop](error::Error err) { loop.Stop(); });
+	loop.Run();
+	EXPECT_EQ(received, vector<string> {"expected"});
 }
