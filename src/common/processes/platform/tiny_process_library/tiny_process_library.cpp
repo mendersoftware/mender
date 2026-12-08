@@ -356,6 +356,11 @@ ExpectedLineData Process::GenerateLineData(chrono::nanoseconds timeout) {
 
 	auto err = Wait(timeout);
 	if (err != error::NoError) {
+		// The output callback above refers to `trailing_line` and `ret`, which go out of
+		// scope when we return. Terminate the process and destroy `proc_` (which joins the
+		// output reader thread) first, so that output arriving after a timeout cannot be
+		// written into them.
+		EnsureTerminated();
 		return expected::unexpected(err);
 	}
 
