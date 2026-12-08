@@ -15,6 +15,7 @@
 #include <common/http.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include <gmock/gmock.h>
@@ -400,6 +401,468 @@ TEST(HttpTest, TestStalledResponseTimesOut) {
 	EXPECT_GE(elapsed, chrono::milliseconds(900)) << "Failed too early to be the stream timeout";
 }
 
+namespace {
+namespace asio = boost::asio;
+using tcp = asio::ip::tcp;
+
+class IoContextAccess : public events::EventLoopObject {
+public:
+	static asio::io_context &Get(events::EventLoop &loop) {
+		return GetAsioIoContext(loop);
+	}
+};
+
+tcp::endpoint Endpoint(const string &address, unsigned short port) {
+	return tcp::endpoint(asio::ip::make_address(address), port);
+}
+
+// An address which silently drops connection attempts, like IPv6 behind a router without IPv6
+// upstream. Linux drops SYNs to a listener whose accept queue is full, so connecting to it stalls
+// while the SYN is retransmitted. `Release()` makes room for one connection, which a still
+// pending attempt takes at its next SYN retransmission, one second after the first SYN.
+class StalledListener {
+public:
+	StalledListener(asio::io_context &io_context) :
+		acceptor_ {io_context},
+		filler_ {io_context} {
+		acceptor_.open(tcp::v4());
+		acceptor_.bind(Endpoint("127.0.0.1", 0));
+		acceptor_.listen(0);
+		filler_.connect(acceptor_.local_endpoint());
+	}
+
+	tcp::endpoint GetEndpoint() const {
+		return acceptor_.local_endpoint();
+	}
+
+	// Whether attempts really stall; this depends on the platform.
+	bool Stalls() const {
+		asio::io_context probe_context;
+		tcp::socket probe(probe_context);
+		bool completed = false;
+		probe.async_connect(
+			GetEndpoint(), [&completed](const boost::system::error_code &) { completed = true; });
+		probe_context.run_for(chrono::milliseconds(200));
+		return !completed;
+	}
+
+	void Release() {
+		accepted_.push_back(acceptor_.accept());
+	}
+
+	tcp::socket Accept() {
+		return acceptor_.accept();
+	}
+
+	// Pending attempts are refused at their next SYN retransmission.
+	void Close() {
+		acceptor_.close();
+	}
+
+	bool HasPendingConnection() {
+		acceptor_.non_blocking(true);
+		boost::system::error_code ec;
+		auto socket = acceptor_.accept(ec);
+		acceptor_.non_blocking(false);
+		return !ec;
+	}
+
+private:
+	tcp::acceptor acceptor_;
+	tcp::socket filler_;
+	vector<tcp::socket> accepted_;
+};
+
+// Checks that attempts to `listeners` were closed: a pending attempt would get through at its
+// next SYN retransmission. Call within half a second of the attempts starting, so the wait covers
+// the first retransmission.
+void ExpectAttemptsClosed(const vector<StalledListener *> &listeners) {
+	for (auto listener : listeners) {
+		listener->Release();
+	}
+	this_thread::sleep_for(chrono::milliseconds(1500));
+	for (auto listener : listeners) {
+		EXPECT_FALSE(listener->HasPendingConnection())
+			<< "Attempt to " << listener->GetEndpoint() << " was not closed";
+	}
+}
+
+void ExpectClosedByPeer(tcp::socket &socket) {
+	socket.non_blocking(true);
+	char byte;
+	boost::system::error_code ec;
+	socket.read_some(asio::buffer(&byte, 1), ec);
+	EXPECT_EQ(ec, asio::error::eof) << ec.message();
+}
+
+void ExpectOpenAtPeer(tcp::socket &socket) {
+	socket.non_blocking(true);
+	char byte;
+	boost::system::error_code ec;
+	socket.read_some(asio::buffer(&byte, 1), ec);
+	EXPECT_EQ(ec, asio::error::would_block) << ec.message();
+}
+
+shared_ptr<http::HappyEyeballsConnector> MakeConnector(
+	asio::io_context &io_context, chrono::milliseconds attempt_delay) {
+	return make_shared<http::HappyEyeballsConnector>(
+		io_context, attempt_delay, mlog::Logger("http_test"));
+}
+} // namespace
+
+TEST(HappyEyeballsTest, InterleaveAddressFamilies) {
+	EXPECT_EQ(http::InterleaveAddressFamilies({}), vector<tcp::endpoint> {});
+
+	EXPECT_EQ(
+		http::InterleaveAddressFamilies({
+			Endpoint("2001:db8::1", 443),
+			Endpoint("2001:db8::2", 443),
+			Endpoint("2001:db8::3", 443),
+			Endpoint("192.0.2.1", 443),
+			Endpoint("192.0.2.2", 443),
+		}),
+		(vector<tcp::endpoint> {
+			Endpoint("2001:db8::1", 443),
+			Endpoint("192.0.2.1", 443),
+			Endpoint("2001:db8::2", 443),
+			Endpoint("192.0.2.2", 443),
+			Endpoint("2001:db8::3", 443),
+		}));
+
+	// The family of the resolver's first answer goes first.
+	EXPECT_EQ(
+		http::InterleaveAddressFamilies({
+			Endpoint("192.0.2.1", 443),
+			Endpoint("192.0.2.2", 443),
+			Endpoint("2001:db8::1", 443),
+		}),
+		(vector<tcp::endpoint> {
+			Endpoint("192.0.2.1", 443),
+			Endpoint("2001:db8::1", 443),
+			Endpoint("192.0.2.2", 443),
+		}));
+
+	EXPECT_EQ(
+		http::InterleaveAddressFamilies({
+			Endpoint("192.0.2.1", 443),
+			Endpoint("192.0.2.2", 443),
+		}),
+		(vector<tcp::endpoint> {
+			Endpoint("192.0.2.1", 443),
+			Endpoint("192.0.2.2", 443),
+		}));
+}
+
+TEST(HappyEyeballsTest, NoAddresses) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	auto connector = MakeConnector(io_context, chrono::milliseconds(100));
+
+	int completions = 0;
+	connector->AsyncConnect(
+		{}, [&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			EXPECT_TRUE(ec == errc::host_unreachable) << ec.message();
+			EXPECT_FALSE(socket.is_open());
+			loop.Stop();
+		});
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+}
+
+TEST(HappyEyeballsTest, LateFailureStartsNextAttemptImmediately) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener stalled(io_context);
+	if (!stalled.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+	tcp::acceptor listening(io_context, Endpoint("127.0.0.1", 0));
+
+	auto connector = MakeConnector(io_context, chrono::seconds(2));
+
+	int completions = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	connector->AsyncConnect(
+		{stalled.GetEndpoint(), listening.local_endpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			elapsed = chrono::steady_clock::now() - start;
+			EXPECT_FALSE(ec) << ec.message();
+			EXPECT_EQ(endpoint, listening.local_endpoint());
+			loop.Stop();
+		});
+
+	// The first attempt is refused at its SYN retransmission, about one second in.
+	asio::steady_timer close_timer(io_context, chrono::milliseconds(100));
+	close_timer.async_wait([&stalled](const error_code &) { stalled.Close(); });
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	// Started by the failure, not by the two second attempt delay.
+	EXPECT_GE(elapsed, chrono::milliseconds(900));
+	EXPECT_LT(elapsed, chrono::milliseconds(1900));
+}
+
+TEST(HappyEyeballsTest, FallsBackWhenFirstAttemptStalls) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener stalled(io_context);
+	if (!stalled.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+	tcp::acceptor listening(io_context, Endpoint("127.0.0.1", 0));
+
+	auto connector = MakeConnector(io_context, chrono::milliseconds(100));
+
+	int completions = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	connector->AsyncConnect(
+		{stalled.GetEndpoint(), listening.local_endpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			elapsed = chrono::steady_clock::now() - start;
+			EXPECT_FALSE(ec) << ec.message();
+			EXPECT_EQ(endpoint, listening.local_endpoint());
+			EXPECT_TRUE(socket.is_open());
+			loop.Stop();
+		});
+
+	// Without the race this waits for the OS connect timeout, and `TestEventLoop` aborts.
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	// Started by the attempt delay, not by a failure of the first attempt.
+	EXPECT_GE(elapsed, chrono::milliseconds(100));
+	ExpectAttemptsClosed({&stalled});
+}
+
+TEST(HappyEyeballsTest, FirstAddressWinsWhenItConnects) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	tcp::acceptor listening(io_context, Endpoint("127.0.0.1", 0));
+	StalledListener stalled(io_context);
+	if (!stalled.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+
+	auto connector = MakeConnector(io_context, chrono::milliseconds(100));
+
+	int completions = 0;
+	connector->AsyncConnect(
+		{listening.local_endpoint(), stalled.GetEndpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			EXPECT_FALSE(ec) << ec.message();
+			EXPECT_EQ(endpoint, listening.local_endpoint());
+			loop.Stop();
+		});
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	// The second address was never tried.
+	ExpectAttemptsClosed({&stalled});
+}
+
+TEST(HappyEyeballsTest, ReportsErrorWhenNoAddressConnects) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	// Bound but not listening, so connecting is refused.
+	tcp::socket closed1(io_context, Endpoint("127.0.0.1", 0));
+	tcp::socket closed2(io_context, Endpoint("127.0.0.1", 0));
+
+	auto connector = MakeConnector(io_context, chrono::seconds(2));
+
+	int completions = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	connector->AsyncConnect(
+		{closed1.local_endpoint(), closed2.local_endpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			elapsed = chrono::steady_clock::now() - start;
+			EXPECT_TRUE(ec == errc::connection_refused) << ec.message();
+			EXPECT_FALSE(socket.is_open());
+			loop.Stop();
+		});
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	// A failure starts the next attempt without waiting out the delay, but no sooner than 10 ms
+	// after the previous one started (RFC 8305, section 5).
+	EXPECT_GE(elapsed, chrono::milliseconds(10));
+	EXPECT_LT(elapsed, chrono::seconds(1));
+}
+
+TEST(HappyEyeballsTest, SimultaneousSuccessesCompleteOnce) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener first(io_context);
+	StalledListener second(io_context);
+	if (!first.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+
+	auto connector = MakeConnector(io_context, chrono::milliseconds(100));
+
+	int completions = 0;
+	tcp::socket winner(io_context);
+	tcp::endpoint winner_endpoint;
+	connector->AsyncConnect(
+		{first.GetEndpoint(), second.GetEndpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			EXPECT_FALSE(ec) << ec.message();
+			winner = std::move(socket);
+			winner_endpoint = endpoint;
+		});
+
+	// Once both attempts are pending, let both through while the loop is blocked, so that both
+	// completions are ready before either is handled.
+	events::Timer release(loop);
+	release.AsyncWait(chrono::milliseconds(300), [&](error::Error) {
+		first.Release();
+		second.Release();
+		this_thread::sleep_for(chrono::milliseconds(1500));
+	});
+	events::Timer stop(loop);
+	stop.AsyncWait(chrono::milliseconds(2000), [&](error::Error) { loop.Stop(); });
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	ASSERT_TRUE(winner.is_open());
+	auto &winning = winner_endpoint == first.GetEndpoint() ? first : second;
+	auto &losing = winner_endpoint == first.GetEndpoint() ? second : first;
+	auto winning_peer = winning.Accept();
+	auto losing_peer = losing.Accept();
+	ExpectOpenAtPeer(winning_peer);
+	ExpectClosedByPeer(losing_peer);
+}
+
+TEST(HappyEyeballsTest, CancelAsAttemptSucceeds) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	tcp::acceptor listening(io_context, Endpoint("127.0.0.1", 0));
+
+	auto connector = MakeConnector(io_context, chrono::milliseconds(100));
+	connector->AsyncConnect(
+		{listening.local_endpoint(), listening.local_endpoint()},
+		[](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			FAIL() << "Handler called after Cancel()";
+		});
+
+	// The handshake completes in the kernel right away; cancel before that completion is handled.
+	this_thread::sleep_for(chrono::milliseconds(50));
+	connector->Cancel();
+	connector.reset();
+
+	events::Timer stop(loop);
+	stop.AsyncWait(chrono::milliseconds(200), [&](error::Error) { loop.Stop(); });
+	loop.Run();
+
+	auto peer = listening.accept();
+	ExpectClosedByPeer(peer);
+}
+
+TEST(HappyEyeballsTest, ClientDestroyedWithAttemptsPending) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener stalled(io_context);
+	if (!stalled.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+
+	http::ClientConfig client_config;
+	unique_ptr<http::Client> client(new http::Client(client_config, loop));
+
+	auto req = make_shared<http::OutgoingRequest>();
+	req->SetMethod(http::Method::GET);
+	req->SetAddress("http://127.0.0.1:" + to_string(stalled.GetEndpoint().port()) + "/");
+	auto err = client->AsyncCall(
+		req,
+		[](http::ExpectedIncomingResponsePtr) { FAIL() << "Header handler called"; },
+		[](http::ExpectedIncomingResponsePtr) { FAIL() << "Body handler called"; });
+	ASSERT_EQ(err, error::NoError);
+
+	events::Timer destroy(loop);
+	destroy.AsyncWait(chrono::milliseconds(100), [&](error::Error) { client.reset(); });
+	events::Timer stop(loop);
+	stop.AsyncWait(chrono::milliseconds(300), [&](error::Error) { loop.Stop(); });
+	loop.Run();
+
+	ExpectAttemptsClosed({&stalled});
+}
+
+TEST(HappyEyeballsTest, BlackholedAddressFamilyEndToEnd) {
+	const char *host = getenv("MENDER_TEST_BLACKHOLE_HOST");
+	if (host == nullptr) {
+		GTEST_SKIP() << "MENDER_TEST_BLACKHOLE_HOST is not set";
+	}
+
+	TestEventLoop loop(chrono::seconds(60));
+
+	http::ServerConfig server_config;
+	http::TestServer server(server_config, loop);
+	auto err = server.AsyncServeUrl(
+		"http://127.0.0.1:" TEST_PORT,
+		[](http::ExpectedIncomingRequestPtr exp_req) {
+			ASSERT_TRUE(exp_req) << exp_req.error().String();
+		},
+		[](http::ExpectedIncomingRequestPtr exp_req) {
+			ASSERT_TRUE(exp_req) << exp_req.error().String();
+			auto exp_resp = exp_req.value()->MakeResponse();
+			ASSERT_TRUE(exp_resp) << exp_resp.error().String();
+			auto resp = exp_resp.value();
+			resp->SetStatusCodeAndMessage(200, "OK");
+			resp->SetHeader("Content-Length", "0");
+			resp->AsyncReply([](error::Error err) { ASSERT_EQ(err, error::NoError); });
+		});
+	ASSERT_EQ(err, error::NoError);
+
+	http::ClientConfig client_config;
+	http::Client client(client_config, loop);
+
+	auto req = make_shared<http::OutgoingRequest>();
+	req->SetMethod(http::Method::GET);
+	req->SetAddress(string("http://") + host + ":" TEST_PORT "/");
+
+	unsigned status = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	err = client.AsyncCall(
+		req,
+		[&](http::ExpectedIncomingResponsePtr exp_resp) {
+			ASSERT_TRUE(exp_resp) << exp_resp.error().String();
+			status = exp_resp.value()->GetStatusCode();
+		},
+		[&](http::ExpectedIncomingResponsePtr exp_resp) {
+			elapsed = chrono::steady_clock::now() - start;
+			loop.Stop();
+		});
+	ASSERT_EQ(err, error::NoError);
+
+	loop.Run();
+
+	EXPECT_EQ(status, 200);
+	// Without connection racing this waits for the connect timeout.
+	EXPECT_LT(elapsed, chrono::seconds(2));
+}
 TEST(HttpTest, TestDestroyResponseBeforeUsingIt) {
 	TestEventLoop loop;
 
