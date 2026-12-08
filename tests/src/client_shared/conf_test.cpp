@@ -848,3 +848,45 @@ TEST(ConfTests, FallbackConfig) {
 	ASSERT_EQ(config.servers.size(), 1);
 	EXPECT_EQ(config.servers[0].url, "https://right-server.com");
 }
+
+TEST(ConfTests, HttpConnectTimeoutSeconds) {
+	mtesting::TemporaryDirectory tmpdir;
+	string conf_file = path::Join(tmpdir.Path(), "mender.conf");
+	vector<string> args {"--config", conf_file};
+
+	{
+		ofstream f(conf_file);
+		f << R"({"ServerURL": "https://server.com"})";
+		ASSERT_TRUE(f.good());
+	}
+	{
+		conf::MenderConfig config;
+		ASSERT_TRUE(config.ProcessCmdlineArgs(args.begin(), args.end(), conf::CliApp {}));
+		EXPECT_EQ(config.GetHttpClientConfig().connect_timeout_seconds, 30);
+	}
+
+	{
+		ofstream f(conf_file);
+		f << R"({"HttpConnectTimeoutSeconds": 120})";
+		ASSERT_TRUE(f.good());
+	}
+	{
+		conf::MenderConfig config;
+		ASSERT_TRUE(config.ProcessCmdlineArgs(args.begin(), args.end(), conf::CliApp {}));
+		EXPECT_EQ(config.GetHttpClientConfig().connect_timeout_seconds, 120);
+	}
+
+	{
+		ofstream f(conf_file);
+		f << R"({"HttpConnectTimeoutSeconds": 0})";
+		ASSERT_TRUE(f.good());
+	}
+	{
+		conf::MenderConfig config;
+		auto result = config.ProcessCmdlineArgs(args.begin(), args.end(), conf::CliApp {});
+		ASSERT_FALSE(result);
+		EXPECT_THAT(
+			result.error().String(),
+			testing::HasSubstr("HttpConnectTimeoutSeconds must be a positive integer"));
+	}
+}

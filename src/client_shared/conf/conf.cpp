@@ -270,6 +270,7 @@ expected::ExpectedSize MenderConfig::ProcessCmdlineArgs(
 	http_client_config_.ssl_engine = https_client.ssl_engine;
 	http_client_config_.skip_verify = skip_verify;
 	http_client_config_.retry_download_count = retry_download_count;
+	http_client_config_.connect_timeout_seconds = http_connect_timeout_seconds;
 
 	auto proxy = http::GetHttpProxyStringFromEnvironment();
 	if (proxy) {

@@ -82,6 +82,8 @@ const string complete_config = R"({
 
   "RetryDownloadCount" : 15,
 
+  "HttpConnectTimeoutSeconds": 45,
+
   "PauseBefore": ["ArtifactInstall", "ArtifactCommit"],
 
   "extra": ["this", "should", "be", "ignored"]
@@ -128,6 +130,7 @@ TEST(ConfigParserDefaultsTests, ConfigParserDefaults) {
 	EXPECT_EQ(mc.security.auth_private_key, "");
 	EXPECT_EQ(mc.security.ssl_engine, "");
 	EXPECT_EQ(mc.retry_download_count, 10);
+	EXPECT_EQ(mc.http_connect_timeout_seconds, 30);
 
 	EXPECT_EQ(mc.pause_before.size(), 0);
 }
@@ -177,6 +180,7 @@ TEST_F(ConfigParserTests, LoadComplete) {
 	EXPECT_EQ(mc.security.ssl_engine, "SecuritySSLEngine_value");
 
 	EXPECT_EQ(mc.retry_download_count, 15);
+	EXPECT_EQ(mc.http_connect_timeout_seconds, 45);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
 }
@@ -776,4 +780,23 @@ TEST_F(ConfigParserTests, DeviceTierInvalidConfiguration) {
 	ASSERT_FALSE(ret);
 	EXPECT_EQ(ret.error().code, config_parser::MakeError(config_parser::DeviceTierError, "").code);
 	EXPECT_THAT(ret.error().String(), testing::HasSubstr("Invalid DeviceTier: foobar"));
+}
+
+TEST_F(ConfigParserTests, HttpConnectTimeoutSecondsInvalid) {
+	for (const string value : {"0", "-1", "2.5", "\"30\"", "true", "null", "4294967296"}) {
+		ofstream os(test_config_fname);
+		os << R"({"HttpConnectTimeoutSeconds": )" << value << "}";
+		os.close();
+
+		config_parser::MenderConfigFromFile mc;
+		config_parser::ExpectedBool ret = mc.LoadFile(test_config_fname);
+		ASSERT_FALSE(ret) << value;
+		EXPECT_EQ(
+			ret.error().code, config_parser::MakeError(config_parser::ValidationError, "").code)
+			<< value;
+		EXPECT_THAT(
+			ret.error().String(),
+			testing::HasSubstr("HttpConnectTimeoutSeconds must be a positive integer"))
+			<< value;
+	}
 }

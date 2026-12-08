@@ -504,9 +504,11 @@ void ExpectOpenAtPeer(tcp::socket &socket) {
 }
 
 shared_ptr<http::HappyEyeballsConnector> MakeConnector(
-	asio::io_context &io_context, chrono::milliseconds attempt_delay) {
+	asio::io_context &io_context,
+	chrono::milliseconds attempt_delay,
+	chrono::milliseconds connect_timeout = chrono::seconds(10)) {
 	return make_shared<http::HappyEyeballsConnector>(
-		io_context, attempt_delay, mlog::Logger("http_test"));
+		io_context, attempt_delay, connect_timeout, mlog::Logger("http_test"));
 }
 } // namespace
 
@@ -706,6 +708,40 @@ TEST(HappyEyeballsTest, ReportsErrorWhenNoAddressConnects) {
 	EXPECT_LT(elapsed, chrono::seconds(1));
 }
 
+TEST(HappyEyeballsTest, DeadlineClosesEveryStalledAttempt) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener stalled1(io_context);
+	StalledListener stalled2(io_context);
+	if (!stalled1.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+
+	auto connector =
+		MakeConnector(io_context, chrono::milliseconds(100), chrono::milliseconds(300));
+
+	int completions = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	connector->AsyncConnect(
+		{stalled1.GetEndpoint(), stalled2.GetEndpoint()},
+		[&](const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint) {
+			completions++;
+			elapsed = chrono::steady_clock::now() - start;
+			EXPECT_TRUE(ec == errc::timed_out) << ec.message();
+			EXPECT_FALSE(socket.is_open());
+			loop.Stop();
+		});
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	EXPECT_GE(elapsed, chrono::milliseconds(300));
+	EXPECT_LT(elapsed, chrono::seconds(1));
+	ExpectAttemptsClosed({&stalled1, &stalled2});
+}
+
 TEST(HappyEyeballsTest, SimultaneousSuccessesCompleteOnce) {
 	TestEventLoop loop;
 	auto &io_context = IoContextAccess::Get(loop);
@@ -809,6 +845,67 @@ TEST(HappyEyeballsTest, ClientDestroyedWithAttemptsPending) {
 	ExpectAttemptsClosed({&stalled});
 }
 
+TEST(HappyEyeballsTest, ClientConnectTimeout) {
+	TestEventLoop loop;
+	auto &io_context = IoContextAccess::Get(loop);
+
+	StalledListener stalled(io_context);
+	if (!stalled.Stalls()) {
+		GTEST_SKIP() << "Cannot simulate a stalled connection attempt on this platform";
+	}
+
+	http::ClientConfig client_config;
+	client_config.connect_timeout_seconds = 1;
+	http::Client client(client_config, loop);
+
+	auto req = make_shared<http::OutgoingRequest>();
+	req->SetMethod(http::Method::GET);
+	req->SetAddress("http://127.0.0.1:" + to_string(stalled.GetEndpoint().port()) + "/");
+
+	int completions = 0;
+	chrono::steady_clock::duration elapsed {};
+	const auto start = chrono::steady_clock::now();
+	auto err = client.AsyncCall(
+		req,
+		[&](http::ExpectedIncomingResponsePtr exp_resp) {
+			completions++;
+			elapsed = chrono::steady_clock::now() - start;
+			ASSERT_FALSE(exp_resp);
+			EXPECT_EQ(exp_resp.error().code, make_error_condition(errc::timed_out))
+				<< exp_resp.error().String();
+			loop.Stop();
+		},
+		[](http::ExpectedIncomingResponsePtr) { FAIL() << "Body handler called"; });
+	ASSERT_EQ(err, error::NoError);
+
+	loop.Run();
+
+	EXPECT_EQ(completions, 1);
+	EXPECT_GE(elapsed, chrono::seconds(1));
+	EXPECT_LT(elapsed, chrono::seconds(2));
+}
+
+TEST(HappyEyeballsTest, ClientRejectsNonPositiveConnectTimeout) {
+	TestEventLoop loop;
+
+	http::ClientConfig client_config;
+	client_config.connect_timeout_seconds = 0;
+	http::Client client(client_config, loop);
+
+	auto req = make_shared<http::OutgoingRequest>();
+	req->SetMethod(http::Method::GET);
+	req->SetAddress("http://127.0.0.1:" TEST_PORT "/");
+	auto err = client.AsyncCall(
+		req,
+		[](http::ExpectedIncomingResponsePtr) { FAIL() << "Header handler called"; },
+		[](http::ExpectedIncomingResponsePtr) { FAIL() << "Body handler called"; });
+	EXPECT_EQ(err.code, error::MakeError(error::ProgrammingError, "").code);
+	EXPECT_THAT(err.String(), testing::HasSubstr("connect_timeout_seconds must be positive"));
+}
+
+// Needs a host name which resolves to a black-holed address first and to 127.0.0.1 after it, as
+// on a network which announces IPv6 without routing it. `tests/dual-stack/blackhole-test.sh` sets
+// this up in a container.
 TEST(HappyEyeballsTest, BlackholedAddressFamilyEndToEnd) {
 	const char *host = getenv("MENDER_TEST_BLACKHOLE_HOST");
 	if (host == nullptr) {

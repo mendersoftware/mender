@@ -194,6 +194,13 @@ public:
 	static constexpr int kRetry_download_count_max = 10000;
 	int retry_download_count = kRetry_download_count_default;
 
+	/** Deadline for establishing the TCP connection to a server, or to the proxy if one is used,
+		shared by all of its resolved addresses. See `http::ClientConfig::connect_timeout_seconds`
+		for exactly what it covers. Without it, connecting is bounded only by the OS TCP connect
+		timeout, about two minutes on Linux, when no resolved address answers. */
+	static constexpr int kHttp_connect_timeout_seconds_default = 30;
+	int http_connect_timeout_seconds = kHttp_connect_timeout_seconds_default;
+
 	/** States the daemon pauses a deployment before */
 	vector<string> pause_before;
 

@@ -445,6 +445,18 @@ struct ClientConfig {
 	// and never answers wedges the client permanently. Does not apply to connections handed over
 	// after 101 Switching Protocols; see `Client::DisarmStreamTimeout()`.
 	common::def_value<int, kDefaultStreamTimeoutSeconds> stream_timeout_seconds;
+
+	// Deadline for TCP connection establishment: from the start of the first connection attempt
+	// until the TCP handshake with one of the resolved addresses completes, one budget shared by
+	// all attempts. The addresses are those of the proxy when one is used. Not covered: name
+	// resolution before it, bounded only by the system resolver's own timeouts, and the proxy
+	// CONNECT exchange and TLS handshake after it, bounded by `stream_timeout_seconds`. Must be
+	// positive. Set from `HttpConnectTimeoutSeconds` in mender.conf.
+	common::def_value<
+		int,
+		mender::client_shared::config_parser::MenderConfigFromFile::
+			kHttp_connect_timeout_seconds_default>
+		connect_timeout_seconds;
 };
 
 enum class TransactionStatus {
@@ -474,7 +486,8 @@ vector<tcp::endpoint> InterleaveAddressFamilies(const vector<tcp::endpoint> &end
 // Attempts start one at a time in `InterleaveAddressFamilies()` order. The next one starts when
 // the previous one has gone unanswered for the connection attempt delay, or as soon as it fails,
 // but never within 10 ms of the previous start. The first attempt to succeed wins and all others
-// are closed. Each attempt is bounded only by the OS TCP connect timeout.
+// are closed. If none has succeeded by the connect timeout, all are closed and the handler gets
+// `errc::timed_out`.
 //
 // Without this, an address family which is configured but silently dropped upstream (typical for
 // IPv6 behind consumer routers) holds up every connection for the OS TCP connect timeout, about
@@ -482,13 +495,16 @@ vector<tcp::endpoint> InterleaveAddressFamilies(const vector<tcp::endpoint> &end
 class HappyEyeballsConnector : public enable_shared_from_this<HappyEyeballsConnector> {
 public:
 	// Called exactly once, unless `Cancel()` is called first. On success `socket` is connected
-	// to `endpoint`. On failure `ec` is the error of the last attempt.
+	// to `endpoint`. On failure `ec` is the error of the last attempt, or `errc::timed_out`.
 	using Handler =
 		function<void(const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint)>;
 
-	// `attempt_delay` is clamped to 100 ms - 2 s.
+	// `attempt_delay` is clamped to 100 ms - 2 s. `connect_timeout` must be positive.
 	HappyEyeballsConnector(
-		asio::io_context &io_context, chrono::milliseconds attempt_delay, log::Logger logger);
+		asio::io_context &io_context,
+		chrono::milliseconds attempt_delay,
+		chrono::milliseconds connect_timeout,
+		log::Logger logger);
 
 	// May only be called once per instance.
 	void AsyncConnect(const vector<tcp::endpoint> &endpoints, Handler handler);
@@ -502,8 +518,10 @@ private:
 
 	asio::io_context &io_context_;
 	chrono::milliseconds attempt_delay_;
+	chrono::milliseconds connect_timeout_;
 	log::Logger logger_;
 	asio::steady_timer attempt_delay_timer_;
+	asio::steady_timer connect_timer_;
 	chrono::steady_clock::time_point last_attempt_start_;
 
 	vector<tcp::endpoint> endpoints_;

@@ -330,12 +330,18 @@ static const chrono::milliseconds kMaximumConnectionAttemptDelay {2000};
 static const chrono::milliseconds kConnectionAttemptDelay {250};
 
 HappyEyeballsConnector::HappyEyeballsConnector(
-	asio::io_context &io_context, chrono::milliseconds attempt_delay, log::Logger logger) :
+	asio::io_context &io_context,
+	chrono::milliseconds attempt_delay,
+	chrono::milliseconds connect_timeout,
+	log::Logger logger) :
 	io_context_ {io_context},
 	attempt_delay_ {
 		min(max(attempt_delay, kMinimumConnectionAttemptDelay), kMaximumConnectionAttemptDelay)},
+	connect_timeout_ {connect_timeout},
 	logger_ {std::move(logger)},
-	attempt_delay_timer_ {io_context} {
+	attempt_delay_timer_ {io_context},
+	connect_timer_ {io_context} {
+	assert(connect_timeout_ > chrono::milliseconds::zero());
 }
 
 void HappyEyeballsConnector::AsyncConnect(const vector<tcp::endpoint> &endpoints, Handler handler) {
@@ -357,6 +363,16 @@ void HappyEyeballsConnector::AsyncConnect(const vector<tcp::endpoint> &endpoints
 		return;
 	}
 
+	connect_timer_.expires_after(connect_timeout_);
+	connect_timer_.async_wait([self](const error_code &ec) {
+		if (!ec && !self->done_) {
+			self->logger_.Debug(
+				"No connection attempt succeeded within "
+				+ to_string(self->connect_timeout_.count()) + " ms");
+			self->Finish(make_error_code(errc::timed_out), 0);
+		}
+	});
+
 	StartNextAttempt();
 }
 
@@ -366,6 +382,7 @@ void HappyEyeballsConnector::Cancel() {
 	}
 	done_ = true;
 	attempt_delay_timer_.cancel();
+	connect_timer_.cancel();
 	for (auto &socket : sockets_) {
 		beast::error_code ec;
 		socket->close(ec);
@@ -443,6 +460,7 @@ void HappyEyeballsConnector::AttemptHandler(size_t index, const error_code &ec) 
 void HappyEyeballsConnector::Finish(const error_code &ec, size_t index) {
 	done_ = true;
 	attempt_delay_timer_.cancel();
+	connect_timer_.cancel();
 
 	tcp::socket socket(io_context_);
 	tcp::endpoint endpoint;
@@ -581,6 +599,11 @@ error::Error Client::AsyncCall(
 	if (!header_handler || !body_handler) {
 		return error::MakeError(
 			error::ProgrammingError, "header_handler and body_handler can not be nullptr");
+	}
+
+	if (client_config_.connect_timeout_seconds <= 0) {
+		return error::MakeError(
+			error::ProgrammingError, "connect_timeout_seconds must be positive");
 	}
 
 	if (req->address_.protocol != "http" && req->address_.protocol != "https") {
@@ -903,11 +926,12 @@ void Client::ResolveHandler(
 
 	auto &cancelled = cancelled_;
 
-	// No stream timeout armed here: the connector uses raw sockets, which the `beast::tcp_stream`
-	// timeout doesn't cover. Each attempt is bounded by the OS; later operations arm their own.
+	// No stream timeout armed here: the connector enforces its own connect timeout. Later
+	// operations arm their own.
 	connector_ = make_shared<HappyEyeballsConnector>(
 		GetAsioIoContext(event_loop_),
 		kConnectionAttemptDelay,
+		chrono::seconds(client_config_.connect_timeout_seconds),
 		log::Logger(logger_name_).WithFields(log::LogField("url", request_->orig_address_)));
 	connector_->AsyncConnect(
 		endpoints,
