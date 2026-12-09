@@ -96,7 +96,12 @@ private:
 
 class SubmitInventoryState : virtual public StateType {
 public:
-	SubmitInventoryState(int retry_interval_seconds, int retry_count);
+	// `failure_event` is posted if the submission fails. Success is for use while a deployment is
+	// paused, where a Failure event would fail the deployment.
+	SubmitInventoryState(
+		int retry_interval_seconds,
+		int retry_count,
+		StateEvent failure_event = StateEvent::Failure);
 	void OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) override;
 
 private:
@@ -106,9 +111,10 @@ private:
 	void HandlePollingError(
 		Context &ctx, sm::EventPoster<StateEvent> &poster, inventory::APIResponse response);
 	http::ExponentialBackoff backoff_;
+	const StateEvent failure_event_;
 };
 
-// Holds the deployment if `state` is listed in the PauseBefore config option.
+// Pauses the deployment if `state` is listed in the PauseBefore config option.
 class PauseBeforeState : virtual public StateType {
 public:
 	PauseBeforeState(PauseBefore state);

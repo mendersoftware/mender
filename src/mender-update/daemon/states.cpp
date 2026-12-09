@@ -128,8 +128,10 @@ void ScheduleNextPollState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &p
 	poster.PostEvent(StateEvent::Success);
 }
 
-SubmitInventoryState::SubmitInventoryState(int retry_interval_seconds, int retry_count) :
-	backoff_ {chrono::seconds(retry_interval_seconds), retry_count} {
+SubmitInventoryState::SubmitInventoryState(
+	int retry_interval_seconds, int retry_count, StateEvent failure_event) :
+	backoff_ {chrono::seconds(retry_interval_seconds), retry_count},
+	failure_event_ {failure_event} {
 }
 
 void SubmitInventoryState::HandlePollingError(
@@ -220,7 +222,7 @@ void SubmitInventoryState::PushDataHandler(
 		// - if HTTP 429 Too Many Requests with  Retry-After header is provided - appropriate time
 		// based on it
 		HandlePollingError(ctx, poster, resp);
-		poster.PostEvent(StateEvent::Failure);
+		poster.PostEvent(failure_event_);
 		return;
 	}
 	backoff_.Reset();
@@ -388,7 +390,7 @@ void PauseBeforeState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 	}
 
 	ctx.deployment.paused_before = state_;
-	// No event posted, so the deployment holds here.
+	poster.PostEvent(StateEvent::DeploymentPaused);
 }
 
 void SaveState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {

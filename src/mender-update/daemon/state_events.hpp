@@ -32,6 +32,7 @@ enum class StateEvent {
 	StateLoopDetected,
 	DeploymentStarted,
 	DeploymentEnded,
+	DeploymentPaused,
 	RollbackStarted,
 };
 
@@ -61,6 +62,8 @@ inline std::string StateEventToString(const StateEvent &event) {
 		return "DeploymentStarted";
 	case StateEvent::DeploymentEnded:
 		return "DeploymentEnded";
+	case StateEvent::DeploymentPaused:
+		return "DeploymentPaused";
 	case StateEvent::RollbackStarted:
 		return "RollbackStarted";
 	}

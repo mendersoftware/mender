@@ -3784,6 +3784,7 @@ public:
 		context::MenderContext &ctx,
 		api::Client &client,
 		deployments::CheckUpdatesAPIResponseHandler api_handler) override {
+		polls++;
 		event_loop_.Post([this, api_handler]() {
 			auto exp = json::Load(R"({
   "id": ")" + deployment_id_ + R"(",
@@ -3867,6 +3868,7 @@ public:
 	}
 
 	vector<string> log_files;
+	int polls {0};
 
 private:
 	events::EventLoop &event_loop_;
@@ -4651,6 +4653,104 @@ TEST(SubmitInventoryTests, SubmitInventoryStateTest) {
 	ASSERT_EQ(err, error::NoError);
 
 	EXPECT_EQ(n_submissions, 2);
+}
+
+TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
+	mtesting::TemporaryDirectory tmpdir;
+	mtesting::TestEventLoop loop;
+
+	conf::MenderConfig config;
+	config.inventory_poll_interval_seconds = 1;
+	config.update_poll_interval_seconds = 1;
+	config.retry_poll_interval_seconds = 1;
+	config.paths.SetDataStore(tmpdir.Path());
+	context::MenderContext main_context {config};
+	auto err = main_context.Initialize();
+	ASSERT_EQ(err, error::NoError);
+
+	Context ctx {main_context, loop};
+	ctx.pause_before = {PauseBefore::Download};
+
+	// The first submission happens in Idle, before the deployment, the rest while paused. The
+	// second one fails, which must not fail the deployment, so the third one still happens.
+	class MockInventoryClient : public inventory::InventoryAPI {
+	public:
+		MockInventoryClient(int stop_at) :
+			stop_at_ {stop_at} {};
+
+		error::Error PushData(
+			const string &inventory_generators_dir,
+			events::EventLoop &loop,
+			api::Client &client,
+			inventory::APIResponseHandler api_handler) override {
+			submissions++;
+			api_handler(
+				inventory::APIResponse {
+					nullopt,
+					nullopt,
+					submissions == 2 ? MakeError(inventory::BadResponseError, "doesn't matter")
+									 : error::NoError});
+			if (submissions == stop_at_) {
+				loop.Stop();
+			}
+			return error::NoError;
+		};
+
+		void ClearDataCache() override {
+		}
+
+		int submissions {0};
+
+	private:
+		const int stop_at_;
+	};
+	auto inventory_client = make_shared<MockInventoryClient>(3);
+	ctx.inventory_client = inventory_client;
+
+	// Paused before Download, so the artifact is never fetched.
+	auto deployment_client = make_shared<TestDeploymentClient>(loop, "http://unused");
+	ctx.deployment_client = deployment_client;
+
+	StateMachine state_machine {ctx, loop};
+	err = state_machine.Run();
+	ASSERT_EQ(err, error::NoError);
+
+	EXPECT_EQ(inventory_client->submissions, 3);
+	EXPECT_EQ(deployment_client->polls, 1);
+	ASSERT_EQ(ctx.deployment.paused_before, PauseBefore::Download);
+	EXPECT_FALSE(ctx.deployment.failed);
+
+	// After a restart the deployment pauses again, and inventory is still submitted without
+	// polling for deployments. The database is set to each pause in turn.
+	for (auto state :
+		 {PauseBefore::Download,
+		  PauseBefore::ArtifactInstall,
+		  PauseBefore::ArtifactReboot,
+		  PauseBefore::ArtifactCommit}) {
+		SCOPED_TRACE(PauseBeforeString(state));
+		auto state_data = *ctx.deployment.state_data;
+		state_data.state = PauseBeforeToDbString(state);
+		ASSERT_EQ(ctx.SaveDeploymentStateData(state_data), error::NoError);
+
+		mtesting::TestEventLoop restarted_loop;
+		Context restarted_ctx {main_context, restarted_loop};
+		restarted_ctx.pause_before = {state};
+		auto restarted_inventory_client = make_shared<MockInventoryClient>(2);
+		restarted_ctx.inventory_client = restarted_inventory_client;
+		auto restarted_deployment_client =
+			make_shared<TestDeploymentClient>(restarted_loop, "http://unused");
+		restarted_ctx.deployment_client = restarted_deployment_client;
+
+		StateMachine restarted_state_machine {restarted_ctx, restarted_loop};
+		restarted_state_machine.LoadStateFromDb();
+		err = restarted_state_machine.Run();
+		ASSERT_EQ(err, error::NoError);
+
+		EXPECT_EQ(restarted_inventory_client->submissions, 2);
+		EXPECT_EQ(restarted_deployment_client->polls, 0);
+		EXPECT_EQ(restarted_ctx.deployment.paused_before, state);
+		EXPECT_FALSE(restarted_ctx.deployment.failed);
+	}
 }
 
 TEST(StateTest, UpdateControlCleanup) {
