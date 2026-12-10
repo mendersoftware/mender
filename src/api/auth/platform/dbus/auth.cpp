@@ -45,7 +45,8 @@ error::Error AuthenticatorDBus::StartWatchingTokenSignal() {
 		"JwtTokenStateChange",
 		[this](dbus::ExpectedStringPair ex_auth_dbus_data) {
 			HandleReceivedToken(ex_auth_dbus_data, NoTokenAction::Finish);
-		});
+		},
+		"io.mender.AuthenticationManager");
 
 	return err;
 }

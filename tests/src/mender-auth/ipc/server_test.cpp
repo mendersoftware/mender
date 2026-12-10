@@ -158,7 +158,8 @@ TEST_F(ListenClientTests, TestListenFetchJWTToken) {
 			EXPECT_EQ(ex_value.value().first, expected_jwt_token);
 			EXPECT_EQ(ex_value.value().second, server.GetServerURL());
 			loop.Stop();
-		});
+		},
+		"io.mender.AuthenticationManager");
 	ASSERT_EQ(err, error::NoError);
 
 	err = client.CallMethod<expected::ExpectedBool>(
@@ -261,7 +262,8 @@ TEST_F(ListenClientTests, TestUseForwarder) {
 					}
 				});
 			ASSERT_EQ(err, error::NoError);
-		});
+		},
+		"io.mender.AuthenticationManager");
 	ASSERT_EQ(err, error::NoError);
 
 	err = client.CallMethod<expected::ExpectedBool>(
