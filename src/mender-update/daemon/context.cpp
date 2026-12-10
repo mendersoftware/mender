@@ -155,6 +155,36 @@ update_module::ExpectedRebootAction DbStringToNeedsReboot(const string &str) {
 	}
 }
 
+// Database keys
+const string Context::kUpdateStatePauseBeforeDownload = "pause-before-download";
+const string Context::kUpdateStatePauseBeforeArtifactInstall = "pause-before-install";
+const string Context::kUpdateStatePauseBeforeArtifactReboot = "pause-before-reboot";
+const string Context::kUpdateStatePauseBeforeArtifactCommit = "pause-before-commit";
+
+string PauseBeforeToDbString(PauseBefore state) {
+	switch (state) {
+	case PauseBefore::Download:
+		return Context::kUpdateStatePauseBeforeDownload;
+	case PauseBefore::ArtifactInstall:
+		return Context::kUpdateStatePauseBeforeArtifactInstall;
+	case PauseBefore::ArtifactReboot:
+		return Context::kUpdateStatePauseBeforeArtifactReboot;
+	case PauseBefore::ArtifactCommit:
+		return Context::kUpdateStatePauseBeforeArtifactCommit;
+	default:
+		// Should not happen.
+		assert(false);
+		return "pause-before-unknown";
+	}
+}
+
+static inline bool IsPauseBeforeDbString(const string &state) {
+	return state == Context::kUpdateStatePauseBeforeDownload
+		   || state == Context::kUpdateStatePauseBeforeArtifactInstall
+		   || state == Context::kUpdateStatePauseBeforeArtifactReboot
+		   || state == Context::kUpdateStatePauseBeforeArtifactCommit;
+}
+
 void StateData::FillUpdateDataFromArtifact(artifact::PayloadHeaderView &view) {
 	auto &artifact = update_info.artifact;
 	auto &header = view.header;
@@ -351,7 +381,9 @@ static string GenerateStateDataJson(const StateData &state_data) {
 }
 
 error::Error Context::SaveDeploymentStateData(kv_db::Transaction &txn, StateData &state_data) {
-	if (state_data.update_info.state_data_store_count++ >= kMaxStateDataStoreCount) {
+	// Restarts while paused are not a state loop, so saving a pause state is not counted.
+	if (!IsPauseBeforeDbString(state_data.state)
+		&& state_data.update_info.state_data_store_count++ >= kMaxStateDataStoreCount) {
 		return main_context::MakeError(
 			main_context::StateDataStoreCountExceededError,
 			"State looping detected, breaking out of loop");
