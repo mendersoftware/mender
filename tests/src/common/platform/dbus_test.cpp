@@ -261,6 +261,69 @@ TEST_F(DBusServerTests, DBusServerBoolMethodHandlingTest) {
 	EXPECT_TRUE(reply_handler_called);
 }
 
+class MethodSignalDBusClient : public dbus::DBusClient {
+public:
+	using DBusClient::DBusClient;
+
+	// Same as:
+	//   dbus-send --type=signal --dest=io.mender.Test
+	//       /io/mender/Test/Obj io.mender.Test.TestIface.TestMethod
+	void SendTestMethodAsSignal() {
+		DBusMessage *msg = dbus_message_new_signal(
+			"/io/mender/Test/Obj", "io.mender.Test.TestIface", "TestMethod");
+		dbus_message_set_destination(msg, "io.mender.Test");
+		dbus_connection_send(dbus_conn_.get(), msg, nullptr);
+		dbus_message_unref(msg);
+	}
+};
+
+TEST_F(DBusServerTests, DBusServerMethodCallOnlyTest) {
+	mtesting::TestEventLoop loop;
+
+	bool method_handler_called {false};
+	dbus::DBusObject obj {"/io/mender/Test/Obj"};
+	obj.AddMethodHandler<expected::ExpectedBool>(
+		"io.mender.Test.TestIface", "TestMethod", [&method_handler_called]() {
+			method_handler_called = true;
+			return true;
+		});
+	obj.AddMethodHandler<expected::ExpectedBool>(
+		"io.mender.Test.TestIface", "OtherMethod", []() { return true; });
+
+	dbus::DBusServer server {loop, "io.mender.Test"};
+	auto err = server.AdvertiseObject(obj);
+	EXPECT_EQ(err, error::NoError);
+
+	MethodSignalDBusClient client {loop};
+
+	// Sets up the connection the signal is sent on.
+	err = client.CallMethod<expected::ExpectedBool>(
+		"io.mender.Test",
+		"/io/mender/Test/Obj",
+		"io.mender.Test.TestIface",
+		"OtherMethod",
+		[](expected::ExpectedBool reply) { ASSERT_TRUE(reply); });
+	EXPECT_EQ(err, error::NoError);
+
+	client.SendTestMethodAsSignal();
+
+	// Once answered, the server has seen the signal.
+	err = client.CallMethod<expected::ExpectedBool>(
+		"io.mender.Test",
+		"/io/mender/Test/Obj",
+		"io.mender.Test.TestIface",
+		"OtherMethod",
+		[&loop](expected::ExpectedBool reply) {
+			ASSERT_TRUE(reply);
+			loop.Stop();
+		});
+	EXPECT_EQ(err, error::NoError);
+
+	loop.Run();
+
+	EXPECT_FALSE(method_handler_called);
+}
+
 TEST_F(DBusServerTests, DBusServerBasicSignalTest) {
 	mtesting::TestEventLoop loop;
 
