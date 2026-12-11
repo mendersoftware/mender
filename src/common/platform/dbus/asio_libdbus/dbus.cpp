@@ -787,6 +787,10 @@ bool AddReturnDataToDBusMessage(DBusMessage *message, bool data) {
 }
 
 DBusHandlerResult HandleMethodCall(DBusConnection *connection, DBusMessage *message, void *data) {
+	if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_METHOD_CALL) {
+		return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+	}
+
 	DBusObject *obj = static_cast<DBusObject *>(data);
 
 	string spec =
