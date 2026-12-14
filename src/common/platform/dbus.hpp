@@ -153,9 +153,13 @@ public:
 		const string &method,
 		DBusCallReplyHandler<ReplyType> handler);
 
+	// Only signals sent by `sender` are accepted.
 	template <typename SignalValueType>
 	error::Error RegisterSignalHandler(
-		const string &iface, const string &signal, DBusSignalHandler<SignalValueType> handler);
+		const string &iface,
+		const string &signal,
+		DBusSignalHandler<SignalValueType> handler,
+		const string &sender);
 	error::Error UnregisterSignalHandler(const string &iface, const string &signal);
 
 #ifdef MENDER_USE_ASIO_LIBDBUS
@@ -170,6 +174,7 @@ public:
 private:
 	unordered_map<SignalSpec, DBusSignalHandler<expected::ExpectedString>> signal_handlers_string_;
 	unordered_map<SignalSpec, DBusSignalHandler<ExpectedStringPair>> signal_handlers_string_pair_;
+	unordered_map<SignalSpec, string> signal_senders_;
 
 	error::Error InitializeConnection() override;
 
