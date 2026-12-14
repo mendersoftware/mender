@@ -147,11 +147,13 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(pause_before_download_state_,            se::DeploymentPaused,            paused_state_,                           tf::Immediate);
 
 	// paused_state_ just waits (EmptyState). Nothing ends a pause yet, not even a restart.
-	// Submit inventory while paused, but don't poll for deployments. Failing submissions post
-	// Success, since a Failure would fail the deployment. Shared by all four pauses.
+	// Submit inventory while paused, but don't poll for deployments. Failing submissions and Sync
+	// scripts post Success, since a Failure would fail the deployment. Shared by all four pauses.
 	main_states_.AddTransition(paused_state_,                           se::InventoryPollingTriggered,   schedule_inv_paused_state_,              tf::Deferred);
-	main_states_.AddTransition(schedule_inv_paused_state_,              se::Success,                     submit_inv_paused_state_,                tf::Immediate);
-	main_states_.AddTransition(submit_inv_paused_state_,                se::Success,                     paused_state_,                           tf::Immediate);
+	main_states_.AddTransition(schedule_inv_paused_state_,              se::Success,                     ss.sync_enter_paused_,                   tf::Immediate);
+	main_states_.AddTransition(ss.sync_enter_paused_,                   se::Success,                     submit_inv_paused_state_,                tf::Immediate);
+	main_states_.AddTransition(submit_inv_paused_state_,                se::Success,                     ss.sync_leave_paused_,                   tf::Immediate);
+	main_states_.AddTransition(ss.sync_leave_paused_,                   se::Success,                     paused_state_,                           tf::Immediate);
 
 	main_states_.AddTransition(ss.sync_error_download_,                 se::Success,                     end_of_deployment_state_,                tf::Immediate);
 	main_states_.AddTransition(ss.sync_error_download_,                 se::Failure,                     end_of_deployment_state_,                tf::Immediate);

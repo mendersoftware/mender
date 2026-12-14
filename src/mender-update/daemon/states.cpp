@@ -74,12 +74,12 @@ void StateScriptState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 	auto err = this->script_.AsyncRunScripts(
 		this->state_,
 		this->action_,
-		[state_name, &poster](error::Error err) {
+		[this, state_name, &poster](error::Error err) {
 			if (err != error::NoError) {
 				log::Error(
 					"Received error: (" + err.String() + ") when running the State Script scripts "
 					+ state_name);
-				poster.PostEvent(StateEvent::Failure);
+				poster.PostEvent(failure_event_);
 				return;
 			}
 			log::Debug("Successfully ran the " + state_name + " State Scripts...");
@@ -91,7 +91,7 @@ void StateScriptState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 		log::Error(
 			"Failed to schedule the state script execution for: " + state_name
 			+ " got error: " + err.String());
-		poster.PostEvent(StateEvent::Failure);
+		poster.PostEvent(failure_event_);
 		return;
 	}
 }

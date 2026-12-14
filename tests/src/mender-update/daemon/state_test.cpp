@@ -4664,6 +4664,9 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 	config.update_poll_interval_seconds = 1;
 	config.retry_poll_interval_seconds = 1;
 	config.paths.SetDataStore(tmpdir.Path());
+	// Missing for the first run, populated before the restarts below.
+	const string rootfs_scripts_dir = path::Join(tmpdir.Path(), "rootfs-scripts");
+	config.paths.SetRootfsScriptsPath(rootfs_scripts_dir);
 	context::MenderContext main_context {config};
 	auto err = main_context.Initialize();
 	ASSERT_EQ(err, error::NoError);
@@ -4721,7 +4724,17 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 	EXPECT_FALSE(ctx.deployment.failed);
 
 	// After a restart the deployment pauses again, and inventory is still submitted without
-	// polling for deployments. The database is set to each pause in turn.
+	// polling for deployments. Each submission runs the Sync scripts, and a failing script
+	// doesn't fail the deployment either. The database is set to each pause in turn.
+	const string script_log = path::Join(tmpdir.Path(), "scripts.log");
+	ASSERT_TRUE(fs::create_directory(rootfs_scripts_dir));
+	for (auto script : {"Sync_Enter_00", "Sync_Leave_00"}) {
+		const string script_path = path::Join(rootfs_scripts_dir, script);
+		ofstream(script_path) << "#!/bin/sh\necho " << script << " >> " << script_log << "\n"
+							  << "exit 1\n";
+		fs::permissions(script_path, fs::perms::owner_all);
+	}
+
 	for (auto state :
 		 {PauseBefore::Download,
 		  PauseBefore::ArtifactInstall,
@@ -4731,6 +4744,7 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 		auto state_data = *ctx.deployment.state_data;
 		state_data.state = PauseBeforeToDbString(state);
 		ASSERT_EQ(ctx.SaveDeploymentStateData(state_data), error::NoError);
+		fs::remove(script_log);
 
 		mtesting::TestEventLoop restarted_loop;
 		Context restarted_ctx {main_context, restarted_loop};
@@ -4750,6 +4764,10 @@ TEST(SubmitInventoryTests, SubmitInventoryWhilePausedTest) {
 		EXPECT_EQ(restarted_deployment_client->polls, 0);
 		EXPECT_EQ(restarted_ctx.deployment.paused_before, state);
 		EXPECT_FALSE(restarted_ctx.deployment.failed);
+		// The loop stops inside the second submission, before its Sync_Leave.
+		EXPECT_TRUE(
+			mtesting::FileContainsExactly(
+				script_log, "Sync_Enter_00\nSync_Leave_00\nSync_Enter_00\n"));
 	}
 }
 

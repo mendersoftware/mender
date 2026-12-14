@@ -347,7 +347,9 @@ public:
 		chrono::seconds retry_timeout,
 		const string &artifact_script_path,
 		const string &rootfs_script_path,
-		script_executor::OnError on_error_) :
+		script_executor::OnError on_error_,
+		// Posted if a script fails, see SubmitInventoryState.
+		StateEvent failure_event = StateEvent::Failure) :
 		script_ {
 			event_loop,
 			script_timeout,
@@ -358,7 +360,8 @@ public:
 		},
 		state_ {state},
 		action_ {action},
-		on_error_ {on_error_} {};
+		on_error_ {on_error_},
+		failure_event_ {failure_event} {};
 
 	void OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) override;
 
@@ -367,6 +370,7 @@ private:
 	script_executor::State state_;
 	script_executor::Action action_;
 	script_executor::OnError on_error_;
+	const StateEvent failure_event_;
 };
 
 class SaveStateScriptState : virtual public SaveState {
