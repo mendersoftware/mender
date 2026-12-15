@@ -15,6 +15,7 @@
 #ifndef MENDER_UPDATE_DAEMON_CONTEXT_HPP
 #define MENDER_UPDATE_DAEMON_CONTEXT_HPP
 
+#include <chrono>
 #include <memory>
 #include <set>
 
@@ -148,6 +149,14 @@ struct UpdateInfo {
 	// spontaneous reboot before the final status report still reports success. Absent in
 	// older state data, which keeps the old behaviour of reporting failure.
 	bool deployment_succeeded {false};
+
+	// Time left at the last checkpoint. Time with the daemon stopped does not count.
+	// Zero in a paused state means the pause expired.
+	int64_t pause_remaining_seconds {0};
+	// Restarts during the current pause, less one for each regular checkpoint. A crash or
+	// reboot loop faster than the checkpoints would never time out, so above
+	// kMaxPauseRestartCount the deployment fails instead of pausing again.
+	int64_t pause_restart_count {0};
 };
 
 struct StateData {
@@ -199,6 +208,10 @@ public:
 
 	events::Timer deployment_timer;
 	events::Timer inventory_timer;
+	events::Timer pause_timer;
+	// How often a paused deployment saves the time it has left: a restart adds up to this much
+	// to the pause, and each save writes the state data. Shorter in tests.
+	chrono::seconds pause_checkpoint_interval {300};
 
 	// Parsed from the PauseBefore config option.
 	set<PauseBefore> pause_before;

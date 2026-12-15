@@ -400,6 +400,12 @@ ExpectedBool MenderConfigFromFile::LoadFile(const string &path) {
 		applied = true;
 	}
 
+	const auto e_timeout = cfg_json.Get("PauseTimeoutSeconds").and_then(json::To<int>);
+	if (e_timeout) {
+		this->pause_timeout_seconds = e_timeout.value();
+		applied = true;
+	}
+
 	return applied;
 }
 

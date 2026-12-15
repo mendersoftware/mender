@@ -33,6 +33,7 @@ enum class StateEvent {
 	DeploymentStarted,
 	DeploymentEnded,
 	DeploymentPaused,
+	PauseTimedOut,
 	RollbackStarted,
 };
 
@@ -64,6 +65,8 @@ inline std::string StateEventToString(const StateEvent &event) {
 		return "DeploymentEnded";
 	case StateEvent::DeploymentPaused:
 		return "DeploymentPaused";
+	case StateEvent::PauseTimedOut:
+		return "PauseTimedOut";
 	case StateEvent::RollbackStarted:
 		return "RollbackStarted";
 	}

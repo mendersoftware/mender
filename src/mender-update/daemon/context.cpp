@@ -36,6 +36,12 @@ const int kStateDataVersion = 2;
 // update will be forcefully aborted. This can happen if we are in a reboot loop, for example.
 const int kMaxStateDataStoreCount = 28;
 
+// The maximum times we are allowed to restart while paused. Each restart during a pause adds one
+// to pause_restart_count and each save of the time left takes one back, so the count only grows
+// when we restart before the next save. If this is exceeded then the deployment fails. Such
+// restarts are not counted as a state loop. The value is based on kMaxStateDataStoreCount.
+const int kMaxPauseRestartCount = 28;
+
 // Must be in the same order as the PauseBefore enum.
 static const vector<string> kPauseBeforeStates {
 	"Download", "ArtifactInstall", "ArtifactReboot", "ArtifactCommit"};
@@ -220,7 +226,8 @@ Context::Context(
 	deployment_client(make_shared<deployments::DeploymentClient>()),
 	inventory_client(make_shared<inventory::InventoryClient>()),
 	deployment_timer(event_loop),
-	inventory_timer(event_loop) {
+	inventory_timer(event_loop),
+	pause_timer(event_loop) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -366,6 +373,10 @@ static string GenerateStateDataJson(const StateData &state_data) {
 					<< json::EscapeString(update_info.supports_rollback) << R"(",)";
 			content << R"("StateDataStoreCount":)" << to_string(update_info.state_data_store_count)
 					<< R"(,)";
+			content << R"("PauseRemainingSeconds":)"
+					<< to_string(update_info.pause_remaining_seconds) << R"(,)";
+			content << R"("PauseRestartCount":)" << to_string(update_info.pause_restart_count)
+					<< R"(,)";
 			content << R"("HasDBSchemaUpdate":)"
 					<< string(update_info.has_db_schema_update ? "true," : "false,");
 			content << R"("AllRollbacksSuccessful":)"
@@ -508,6 +519,13 @@ static error::Error UnmarshalJsonStateData(const json::Json &json, StateData &st
 
 	exp_string = json_update_info.Get("ID").and_then(json::ToString);
 	SetOrReturnIfError(update_info.id, exp_string);
+
+	auto exp_pause_remaining =
+		json_update_info.Get("PauseRemainingSeconds").and_then(json::ToInt64);
+	DefaultOrSetOrReturnIfError(update_info.pause_remaining_seconds, exp_pause_remaining, 0);
+
+	auto exp_pause_restarts = json_update_info.Get("PauseRestartCount").and_then(json::ToInt64);
+	DefaultOrSetOrReturnIfError(update_info.pause_restart_count, exp_pause_restarts, 0);
 
 	const auto &exp_json_artifact = json_update_info.Get("Artifact");
 	SetOrReturnIfError(const auto &json_artifact, exp_json_artifact);
@@ -715,6 +733,13 @@ expected::ExpectedBool Context::LoadDeploymentStateData(StateData &state_data) {
 
 		state_data.version = 2;
 		log::Trace("Finished loading the state data");
+
+		if (IsPauseBeforeDbString(state_data.state)
+			&& ++state_data.update_info.pause_restart_count > kMaxPauseRestartCount) {
+			// Count the restart before any Update Module or script runs. Too many end the pause.
+			log::Error("Restarted too many times while paused, failing the deployment");
+			state_data.update_info.pause_remaining_seconds = 0;
+		}
 
 		// Every load also saves, which increments the state_data_store_count.
 		return SaveDeploymentStateData(txn, state_data);
