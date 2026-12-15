@@ -5,7 +5,7 @@
 
 # Overview
 
-Mender is an open-source, over-the-air (OTA) update manager for IoT and embedded Linux devices. Its
+Mender is an open-source, over-the-air (OTA) update manager for IoT and embedded devices. Its
 client-server architecture enables the central management of software deployments, including
 functionality such as dynamic grouping, phased deployments, and delta updates. Mender also supports
 powerful extensions to [configure](https://mender.io/product/features/device-configuration),
@@ -109,7 +109,10 @@ You can find more detailed information in our [documentation](https://docs.mende
 # About this repository
 
 This repository contains the Mender client updater, which can be run in standalone mode (manually
-triggered through its command line interface) or managed mode (connected to the Mender server).
+triggered through its command line interface) or managed mode (connected to the
+Mender server). This Mender client is known to work on Linux and QNX. There is
+also the [Mender MCU client](https://github.com/mendersoftware/mender-mcu/)
+targetting MCU devices running Zephyr or FreeRTOS.
 
 Mender provides both the client-side updater and the backend and UI for managing deployments as open
 source. The Mender server is designed as a microservices architecture and comprises several
