@@ -1,6 +1,6 @@
 #!/bin/sh
 
-json_file="/etc/mender/mender.conf"
+json_file="${MENDER_CONF_DIR:-/etc/mender}/mender.conf"
 
 if [ ! -f "$json_file" ]; then
     echo "File not found: $json_file" >&2
