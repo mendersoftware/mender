@@ -51,7 +51,7 @@ bugs in field-deployed devices. However, the essential requirement for an embedd
 *robustness*. For example, loss of power at any time should not brick a device. This creates a
 challenge, given the time constraints to develop and maintain a homegrown updater.
 
-**Mender aims to address this challenge with a *robust* and *easy to use* updater for embedded Linux
+**Mender aims to address this challenge with a *robust* and *easy to use* updater for embedded
 devices, which is open source and available to anyone.**
 
 Robustness is ensured with *atomic* image-based deployments using a dual A/B rootfs partition
