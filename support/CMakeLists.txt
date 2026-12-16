@@ -12,12 +12,15 @@ set(DBUS_SERVICE_FILES
 )
 set(DOCS_EXAMPLES demo.crt)
 set(IDENTITYSCRIPTS mender-device-identity)
+# Look for update modules where they are installed, see MODULES below
+configure_file(mender-inventory-update-modules.in mender-inventory-update-modules @ONLY)
+
 set(INVENTORYSCRIPTS
   mender-inventory-provides
   mender-inventory-hostinfo
   mender-inventory-intervals
   mender-inventory-network
-  mender-inventory-update-modules
+  ${CMAKE_CURRENT_BINARY_DIR}/mender-inventory-update-modules
 )
 if(NOT ${CMAKE_SYSTEM_NAME} STREQUAL "QNX")
   list(APPEND INVENTORYSCRIPTS
