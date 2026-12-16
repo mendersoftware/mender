@@ -202,13 +202,18 @@ void DBusClient::AddSignalHandler(
 	signal_handlers_string_pair_[spec] = handler;
 }
 
-static inline string GetSignalMatchRule(const string &iface, const string &signal) {
-	return string("type='signal'") + ",interface='" + iface + "',member='" + signal + "'";
+static inline string GetSignalMatchRule(
+	const string &iface, const string &signal, const string &sender) {
+	return string("type='signal'") + ",interface='" + iface + "',member='" + signal + "',sender='"
+		   + sender + "'";
 }
 
 template <typename SignalValueType>
 error::Error DBusClient::RegisterSignalHandler(
-	const string &iface, const string &signal, DBusSignalHandler<SignalValueType> handler) {
+	const string &iface,
+	const string &signal,
+	DBusSignalHandler<SignalValueType> handler,
+	const string &sender) {
 	if (!dbus_conn_ || !dbus_connection_get_is_connected(dbus_conn_.get())) {
 		auto err = InitializeConnection();
 		if (err != error::NoError) {
@@ -220,7 +225,7 @@ error::Error DBusClient::RegisterSignalHandler(
 	// daemon that we are interested in messages matching a rule. It could be
 	// anything, but we are interested in (specific) signals. The MsgFilter()
 	// function below takes care of actually invoking the right handler.
-	const string match_rule = GetSignalMatchRule(iface, signal);
+	const string match_rule = GetSignalMatchRule(iface, signal, sender);
 
 	DBusError dbus_error;
 	dbus_error_init(&dbus_error);
@@ -232,18 +237,25 @@ error::Error DBusClient::RegisterSignalHandler(
 		return err;
 	}
 	AddSignalHandler<SignalValueType>({iface, signal}, handler);
+	signal_senders_[{iface, signal}] = sender;
 	return error::NoError;
 }
 
 template error::Error DBusClient::RegisterSignalHandler(
-	const string &iface, const string &signal, DBusSignalHandler<expected::ExpectedString> handler);
+	const string &iface,
+	const string &signal,
+	DBusSignalHandler<expected::ExpectedString> handler,
+	const string &sender);
 
 template error::Error DBusClient::RegisterSignalHandler(
-	const string &iface, const string &signal, DBusSignalHandler<ExpectedStringPair> handler);
+	const string &iface,
+	const string &signal,
+	DBusSignalHandler<ExpectedStringPair> handler,
+	const string &sender);
 
 error::Error DBusClient::UnregisterSignalHandler(const string &iface, const string &signal) {
 	// we use the match rule as a unique string for the given signal
-	const string match_rule = GetSignalMatchRule(iface, signal);
+	const string match_rule = GetSignalMatchRule(iface, signal, signal_senders_[{iface, signal}]);
 
 	// should be in at most one set, but erase() is a noop if not found
 	// Remove handlers even if subsequent dbus_bus_remove_match fails. This will result in
@@ -251,6 +263,7 @@ error::Error DBusClient::UnregisterSignalHandler(const string &iface, const stri
 	// probably means that the match was already not there, due to e.g. connection reestablishment.
 	signal_handlers_string_.erase({iface, signal});
 	signal_handlers_string_pair_.erase({iface, signal});
+	signal_senders_.erase({iface, signal});
 
 	DBusError dbus_error;
 	dbus_error_init(&dbus_error);
@@ -614,6 +627,12 @@ DBusHandlerResult MsgFilter(DBusConnection *connection, DBusMessage *message, vo
 
 	const string iface = dbus_message_get_interface(message);
 	const string signal = dbus_message_get_member(message);
+
+	// Signals we listen for are always broadcast, ignore anything else.
+	if (dbus_message_get_destination(message) != nullptr) {
+		log::Debug("Ignoring directly addressed signal " + iface + "." + signal);
+		return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+	}
 
 	const string signature {dbus_message_get_signature(message)};
 
