@@ -20,6 +20,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include <common/config.h>
+
 #include <client_shared/config_parser.hpp>
 #include <common/http.hpp>
 #include <common/path.hpp>
@@ -144,7 +146,7 @@ private:
 struct DefaultPathsType {
 	string path_conf_dir = path::Join("/etc", "mender");
 	string conf_file = path::Join(path_conf_dir, "mender.conf");
-	string path_data_dir = path::Join("/usr/share", "mender");
+	string path_data_dir = MENDER_DEFAULT_DATA_DIR;
 	string data_store = path::Join("/var/lib", "mender");
 	string fallback_conf_file = path::Join(data_store, "mender.conf");
 };

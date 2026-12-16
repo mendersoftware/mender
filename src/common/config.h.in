@@ -19,3 +19,7 @@
 #cmakedefine BOOST_FILESYSTEM_NO_DEPRECATED @BOOST_FILESYSTEM_NO_DEPRECATED@
 
 #cmakedefine MENDER_EMBED_MENDER_AUTH
+
+// Where Update Modules and the identity and inventory scripts are installed, see
+// support/CMakeLists.txt
+#define MENDER_DEFAULT_DATA_DIR "@CMAKE_INSTALL_FULL_DATAROOTDIR@/mender"
