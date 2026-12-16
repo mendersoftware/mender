@@ -76,6 +76,9 @@ private:
 	PauseBeforeState pause_before_install_state_;
 	PauseBeforeState pause_before_reboot_state_;
 	PauseBeforeState pause_before_commit_state_;
+	EmptyState paused_state_;
+	ScheduleNextPollState schedule_inv_paused_state_;
+	SubmitInventoryState submit_inv_paused_state_;
 	SendStatusUpdateState send_download_status_state_;
 	UpdateDownloadState update_download_state_;
 	UpdateDownloadCancelState update_download_cancel_state_;
@@ -214,6 +217,28 @@ private:
 				artifact_script_path,
 				rootfs_script_path,
 				script_executor::OnError::Ignore),
+			sync_enter_paused_(
+				loop,
+				script_executor::State::Sync,
+				script_executor::Action::Enter,
+				script_timeout,
+				retry_interval,
+				retry_timeout,
+				artifact_script_path,
+				rootfs_script_path,
+				script_executor::OnError::Fail,
+				StateEvent::Success),
+			sync_leave_paused_(
+				loop,
+				script_executor::State::Sync,
+				script_executor::Action::Leave,
+				script_timeout,
+				retry_interval,
+				retry_timeout,
+				artifact_script_path,
+				rootfs_script_path,
+				script_executor::OnError::Fail,
+				StateEvent::Success),
 			download_enter_(
 				loop,
 				script_executor::State::Download,
@@ -475,6 +500,8 @@ private:
 		StateScriptState sync_leave_download_;
 		StateScriptState sync_error_;
 		StateScriptState sync_error_download_;
+		StateScriptState sync_enter_paused_;
+		StateScriptState sync_leave_paused_;
 
 		SaveStateScriptState download_enter_;
 		StateScriptState download_leave_;

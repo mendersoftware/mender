@@ -54,6 +54,11 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	pause_before_install_state_(PauseBefore::ArtifactInstall),
 	pause_before_reboot_state_(PauseBefore::ArtifactReboot),
 	pause_before_commit_state_(PauseBefore::ArtifactCommit),
+	schedule_inv_paused_state_(schedule_submit_inventory_state_),
+	submit_inv_paused_state_(
+		ctx.mender_context.GetConfig().retry_poll_interval_seconds,
+		ctx.mender_context.GetConfig().retry_poll_count,
+		StateEvent::Success),
 	send_download_status_state_(deployments::DeploymentStatus::Downloading),
 	send_install_status_state_(deployments::DeploymentStatus::Installing),
 	send_reboot_status_state_(deployments::DeploymentStatus::Rebooting),
@@ -139,6 +144,16 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(ss.sync_leave_download_,                 se::Failure,                     ss.sync_error_download_,                 tf::Immediate);
 
 	main_states_.AddTransition(pause_before_download_state_,            se::Success,                     send_download_status_state_,             tf::Immediate);
+	main_states_.AddTransition(pause_before_download_state_,            se::DeploymentPaused,            paused_state_,                           tf::Immediate);
+
+	// paused_state_ just waits (EmptyState). Nothing ends a pause yet, not even a restart.
+	// Submit inventory while paused, but don't poll for deployments. Failing submissions and Sync
+	// scripts post Success, since a Failure would fail the deployment. Shared by all four pauses.
+	main_states_.AddTransition(paused_state_,                           se::InventoryPollingTriggered,   schedule_inv_paused_state_,              tf::Deferred);
+	main_states_.AddTransition(schedule_inv_paused_state_,              se::Success,                     ss.sync_enter_paused_,                   tf::Immediate);
+	main_states_.AddTransition(ss.sync_enter_paused_,                   se::Success,                     submit_inv_paused_state_,                tf::Immediate);
+	main_states_.AddTransition(submit_inv_paused_state_,                se::Success,                     ss.sync_leave_paused_,                   tf::Immediate);
+	main_states_.AddTransition(ss.sync_leave_paused_,                   se::Success,                     paused_state_,                           tf::Immediate);
 
 	main_states_.AddTransition(ss.sync_error_download_,                 se::Success,                     end_of_deployment_state_,                tf::Immediate);
 	main_states_.AddTransition(ss.sync_error_download_,                 se::Failure,                     end_of_deployment_state_,                tf::Immediate);
@@ -165,6 +180,7 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(ss.download_leave_,                      se::Failure,                     ss.download_error_,                      tf::Immediate);
 
 	main_states_.AddTransition(pause_before_install_state_,             se::Success,                     send_install_status_state_,              tf::Immediate);
+	main_states_.AddTransition(pause_before_install_state_,             se::DeploymentPaused,            paused_state_,                           tf::Immediate);
 
 	main_states_.AddTransition(ss.download_leave_save_provides,         se::Success,                     update_save_provides_state_,             tf::Immediate);
 	main_states_.AddTransition(ss.download_leave_save_provides,         se::Failure,                     ss.download_error_,                      tf::Immediate);
@@ -196,6 +212,7 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(update_check_reboot_state_,              se::StateLoopDetected,           state_loop_state_,                       tf::Immediate);
 
 	main_states_.AddTransition(pause_before_reboot_state_,              se::Success,                     send_reboot_status_state_,               tf::Immediate);
+	main_states_.AddTransition(pause_before_reboot_state_,              se::DeploymentPaused,            paused_state_,                           tf::Immediate);
 
 	// Fail the deployment if it's aborted. All other failures will be ignored due to FailureMode::Ignore
 	main_states_.AddTransition(send_reboot_status_state_,               se::Success,                     ss.reboot_enter_,                        tf::Immediate);
@@ -222,6 +239,7 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(update_before_commit_state_,             se::Success,                     pause_before_commit_state_,              tf::Immediate);
 
 	main_states_.AddTransition(pause_before_commit_state_,              se::Success,                     send_commit_status_state_,               tf::Immediate);
+	main_states_.AddTransition(pause_before_commit_state_,              se::DeploymentPaused,            paused_state_,                           tf::Immediate);
 
 	// From here on out we treat any failure (including DeploymentAborted) the same way
 	main_states_.AddTransition(send_commit_status_state_,               se::Success,                     ss.commit_enter_,                        tf::Immediate);
