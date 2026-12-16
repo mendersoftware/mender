@@ -1,6 +1,7 @@
 project(mender-common)
 
 include(CheckCXXSourceCompiles)
+include(GNUInstallDirs)
 
 # TODO: proper platform detection
 set(PLATFORM linux_x86)
