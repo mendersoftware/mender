@@ -252,6 +252,24 @@ EOF
         check_device_matches_root "$active"
         ;;
 
+    SupportsArtifactKeepPaused)
+        echo "Yes"
+        ;;
+
+    ArtifactKeepPaused)
+        check_requirements
+
+        # We do not use `check_device_matches_root` here, since we can be on either partition at
+        # this point.
+
+        if [ "$upgrade_available" != 1 ]; then
+            echo "Unexpected \`upgrade_available=$upgrade_available\` in $STATE." 1>&2
+            exit 1
+        fi
+
+        ${SETENV} bootcount 0
+        ;;
+
     ArtifactCommit)
         check_requirements
 

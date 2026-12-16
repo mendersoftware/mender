@@ -31,11 +31,17 @@ also some additional error states:
 * `ArtifactVerifyRollbackReboot`
 * `ArtifactFailure`
 
+There is also one state that only executes while the update is paused before
+`ArtifactReboot` or `ArtifactCommit`:
+
+* `ArtifactKeepPaused`
+
 There are also a few calls in addition to the states that don't perform any
 action, but which just gather information:
 
 * `SupportsRollback`
 * `NeedsArtifactReboot`
+* `SupportsArtifactKeepPaused`
 * `SupportsAugmentedArtifacts`
 * `ListSupportedOriginalTypes`
 * `PermittedAugmentedHeaders`
@@ -43,7 +49,9 @@ action, but which just gather information:
 
 `SupportsRollback` is described under [the `ArtifactRollback`
 state](#artifactrollback-state), `NeedsArtifactReboot` under [the
-`ArtifactReboot` state](#artifactreboot-state), and the remaining ones under
+`ArtifactReboot` state](#artifactreboot-state), `SupportsArtifactKeepPaused`
+under [the `ArtifactKeepPaused` state](#artifactkeeppaused-state), and the
+remaining ones under
 [the Signatures and augmented Artifacts
 section](#signatures-and-augmented-artifacts).
 
@@ -150,6 +158,43 @@ been performed correctly, and that it was not rolled back by an external
 component, such as a watch dog or the boot loader. A common use of the script is
 to make sure the correct partition has been booted.
 
+#### `ArtifactKeepPaused` state
+
+`ArtifactKeepPaused` is only considered when Mender pauses the update before
+`ArtifactReboot` or `ArtifactCommit`. Mender then calls the update module with:
+
+```bash
+./update-module SupportsArtifactKeepPaused
+```
+
+The module can respond with the following responses:
+
+* `No` - Signals that `ArtifactKeepPaused` should not be called. This is the
+  same as responding with nothing, and hence the default
+* `Yes` - Signals that `ArtifactKeepPaused` should be called
+
+`ArtifactKeepPaused` then executes whenever:
+
+* the pause starts
+* Mender starts again while the update is paused, for example after a reboot
+
+It should be used to verify that the update has not been rolled back by an
+external component, such as a watch dog or the boot loader, and to make sure
+that a reboot while paused does not roll it back either, for example by
+resetting the boot counter of the boot loader. Unlike `ArtifactCommit`, it must
+not make the update permanent.
+
+Since the update can be paused before `ArtifactReboot` or `ArtifactCommit`,
+`ArtifactKeepPaused` can execute while either the old or the new software is
+running, and must not assume which one it is. Mender does not call it
+periodically, so what it sets up must hold until Mender starts again or the
+pause ends.
+
+If `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
+started again, the update fails, and is rolled back if the module supports
+rollback. If either fails when the pause starts, the failure is logged and the
+update is paused anyway.
+
 #### `ArtifactCommit` state
 
 Executes after `ArtifactVerifyReboot`, if `ArtifactVerifyReboot` runs at all, or
@@ -211,6 +256,8 @@ The module can respond with the following responses:
   * `ArtifactReboot`
   * `ArtifactVerifyReboot`
   * `ArtifactCommit`
+* `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
+  started again
 
 It should be used to roll back to the previously installed software, either by
 restoring a backup or deactivating the new software so that the old software
@@ -257,6 +304,8 @@ failure the system may be left in a permanently inconsistent state**.
 
 * Either of `ArtifactInstall`, `ArtifactReboot`, `ArtifactVerifyReboot` or
   `ArtifactCommit` has failed or experiences a spontaneous reboot
+* `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
+  started again
 * Executes after `ArtifactRollback` and `ArtifactRollbackReboot`, if they
   execute at all
 
@@ -290,6 +339,9 @@ update module framework, but there are a few exceptions:
   modules
 
 * The `Cleanup` state in update modules is not available as a state script
+
+* The `ArtifactKeepPaused` state in update modules is not available as a state
+  script
 
 * All `_Enter` and `_Leave` scripts from state scripts execute at the beginning
   and end of the same state in update modules, with one exception:

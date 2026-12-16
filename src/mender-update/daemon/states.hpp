@@ -124,6 +124,20 @@ private:
 	const PauseBefore state_;
 };
 
+// Asks the Update Module to keep the update from being rolled back while the deployment is
+// paused before `state`.
+class UpdateKeepPausedState : virtual public StateType {
+public:
+	UpdateKeepPausedState(PauseBefore state);
+	void OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) override;
+
+private:
+	void HandleResult(sm::EventPoster<StateEvent> &poster, const error::Error &err);
+
+	const PauseBefore state_;
+	bool restored_ {false};
+};
+
 class SaveState : virtual public StateType {
 public:
 	// Sub states should implement OnEnterSaveState instead, since we do state saving in

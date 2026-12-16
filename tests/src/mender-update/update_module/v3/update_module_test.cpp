@@ -973,6 +973,25 @@ exit 1
 	ASSERT_EQ(error::NoError, ret);
 }
 
+TEST_F(UpdateModuleTestsWithMenderArtifact, CallArtifactKeepPaused) {
+	UpdateModuleTestWithDefaultArtifact update_module_test(*this);
+	ASSERT_FALSE(HasFailure());
+
+	string keepPaused = R"(#!/bin/sh
+echo "Called Update Module with" "$@"
+if [ $1 = "ArtifactKeepPaused" ]; then
+	exit 0
+fi
+exit 1
+)";
+
+	auto ok = PrepareUpdateModuleScript(*update_module_test.update_module, keepPaused);
+	ASSERT_TRUE(ok);
+
+	auto ret = update_module_test.update_module->ArtifactKeepPaused();
+	ASSERT_EQ(error::NoError, ret);
+}
+
 TEST_F(UpdateModuleTestsWithMenderArtifact, CallArtifactCommit) {
 	UpdateModuleTestWithDefaultArtifact update_module_test(*this);
 	ASSERT_FALSE(HasFailure());
@@ -1259,6 +1278,85 @@ exit 1
 	ASSERT_TRUE(ok);
 
 	ret = update_module_test.update_module->SupportsRollback();
+	ASSERT_FALSE(ret.has_value()) << ret.error();
+	ASSERT_EQ(ret.error().code, make_error_condition(errc::protocol_error));
+}
+
+TEST_F(UpdateModuleTestsWithMenderArtifact, CallStatesWithOutputSupportsArtifactKeepPaused) {
+	UpdateModuleTestWithDefaultArtifact update_module_test(*this);
+	ASSERT_FALSE(HasFailure());
+
+	// State: SupportsArtifactKeepPaused: Yes
+	string supportsKeepPaused = R"(#!/bin/sh
+if [ $1 = "SupportsArtifactKeepPaused" ]; then
+	echo "Yes"
+	exit 0
+fi
+exit 1
+)";
+	auto ok = PrepareUpdateModuleScript(*update_module_test.update_module, supportsKeepPaused);
+	ASSERT_TRUE(ok);
+
+	auto ret = update_module_test.update_module->SupportsArtifactKeepPaused();
+	ASSERT_TRUE(ret.has_value()) << ret.error();
+	ASSERT_EQ(ret, true);
+
+	// State: SupportsArtifactKeepPaused: No
+	supportsKeepPaused = R"(#!/bin/sh
+if [ $1 = "SupportsArtifactKeepPaused" ]; then
+	echo "No"
+	exit 0
+fi
+exit 1
+)";
+	ok = PrepareUpdateModuleScript(*update_module_test.update_module, supportsKeepPaused);
+	ASSERT_TRUE(ok);
+
+	ret = update_module_test.update_module->SupportsArtifactKeepPaused();
+	ASSERT_TRUE(ret.has_value()) << ret.error();
+	ASSERT_EQ(ret, false);
+
+	// State: SupportsArtifactKeepPaused: no reply
+	supportsKeepPaused = R"(#!/bin/sh
+exit 0
+)";
+	ok = PrepareUpdateModuleScript(*update_module_test.update_module, supportsKeepPaused);
+	ASSERT_TRUE(ok);
+
+	ret = update_module_test.update_module->SupportsArtifactKeepPaused();
+	ASSERT_TRUE(ret.has_value()) << ret.error();
+	ASSERT_EQ(ret, false);
+
+	// State: SupportsArtifactKeepPaused: Invalid
+	supportsKeepPaused = R"(#!/bin/sh
+if [ $1 = "SupportsArtifactKeepPaused" ]; then
+	echo "Nothing to see here"
+	exit 0
+fi
+exit 1
+)";
+	ok = PrepareUpdateModuleScript(*update_module_test.update_module, supportsKeepPaused);
+	ASSERT_TRUE(ok);
+
+	ret = update_module_test.update_module->SupportsArtifactKeepPaused();
+	ASSERT_FALSE(ret.has_value()) << ret.error();
+	ASSERT_EQ(ret.error().code, make_error_condition(errc::protocol_error));
+
+	// State: SupportsArtifactKeepPaused: Valid, but with garbage at the end
+	supportsKeepPaused = R"(#!/bin/sh
+if [ $1 = "SupportsArtifactKeepPaused" ]; then
+	echo "Yes"
+	# Use sleep to try to split into two separate reads.
+	sleep 0.1
+	echo "Bogus stuff"
+	exit 0
+fi
+exit 1
+)";
+	ok = PrepareUpdateModuleScript(*update_module_test.update_module, supportsKeepPaused);
+	ASSERT_TRUE(ok);
+
+	ret = update_module_test.update_module->SupportsArtifactKeepPaused();
 	ASSERT_FALSE(ret.has_value()) << ret.error();
 	ASSERT_EQ(ret.error().code, make_error_condition(errc::protocol_error));
 }

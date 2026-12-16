@@ -58,6 +58,8 @@ enum class State {
 	ArtifactInstall,
 	NeedsReboot,
 	ArtifactReboot,
+	SupportsArtifactKeepPaused,
+	ArtifactKeepPaused,
 	ArtifactCommit,
 	SupportsRollback,
 	ArtifactRollback,
@@ -109,6 +111,7 @@ public:
 	using StateFinishedHandler = function<void(error::Error)>;
 	using NeedsRebootFinishedHandler = function<void(ExpectedRebootAction)>;
 	using SupportsRollbackFinishedHandler = function<void(ExpectedBool)>;
+	using SupportsArtifactKeepPausedFinishedHandler = function<void(ExpectedBool)>;
 
 	// Use same names as in Update Module specification.
 	ExpectedBool ProvidePayloadFileSizes();
@@ -127,6 +130,12 @@ public:
 		events::EventLoop &event_loop, NeedsRebootFinishedHandler handler);
 	error::Error ArtifactReboot();
 	error::Error AsyncArtifactReboot(events::EventLoop &event_loop, StateFinishedHandler handler);
+	ExpectedBool SupportsArtifactKeepPaused();
+	error::Error AsyncSupportsArtifactKeepPaused(
+		events::EventLoop &event_loop, SupportsArtifactKeepPausedFinishedHandler handler);
+	error::Error ArtifactKeepPaused();
+	error::Error AsyncArtifactKeepPaused(
+		events::EventLoop &event_loop, StateFinishedHandler handler);
 	error::Error ArtifactCommit();
 	error::Error AsyncArtifactCommit(events::EventLoop &event_loop, StateFinishedHandler handler);
 	ExpectedBool SupportsRollback();

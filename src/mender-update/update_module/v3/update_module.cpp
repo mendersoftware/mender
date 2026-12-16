@@ -35,6 +35,8 @@ static std::string StateString[] = {
 	"ArtifactInstall",
 	"NeedsArtifactReboot",
 	"ArtifactReboot",
+	"SupportsArtifactKeepPaused",
+	"ArtifactKeepPaused",
 	"ArtifactCommit",
 	"SupportsRollback",
 	"ArtifactRollback",
@@ -212,6 +214,48 @@ error::Error UpdateModule::ArtifactReboot() {
 error::Error UpdateModule::AsyncArtifactReboot(
 	events::EventLoop &event_loop, StateFinishedHandler handler) {
 	return AsyncCallStateNoCapture(event_loop, State::ArtifactReboot, handler);
+}
+
+static expected::ExpectedBool HandleSupportsArtifactKeepPausedOutput(
+	const expected::ExpectedString &exp_output) {
+	if (!exp_output) {
+		return expected::unexpected(error::Error(exp_output.error()));
+	}
+	auto &processStdOut = exp_output.value();
+	if (processStdOut == "Yes") {
+		return true;
+	} else if (processStdOut == "No" || processStdOut == "") {
+		return false;
+	}
+	return expected::unexpected(
+		error::Error(
+			make_error_condition(errc::protocol_error),
+			"Unexpected output from the process for SupportsArtifactKeepPaused state: "
+				+ processStdOut));
+}
+
+expected::ExpectedBool UpdateModule::SupportsArtifactKeepPaused() {
+	return HandleSupportsArtifactKeepPausedOutput(
+		CallStateCapture(State::SupportsArtifactKeepPaused));
+}
+
+error::Error UpdateModule::AsyncSupportsArtifactKeepPaused(
+	events::EventLoop &event_loop, SupportsArtifactKeepPausedFinishedHandler handler) {
+	return AsyncCallStateCapture(
+		event_loop,
+		State::SupportsArtifactKeepPaused,
+		[handler](expected::ExpectedString exp_output) {
+			handler(HandleSupportsArtifactKeepPausedOutput(exp_output));
+		});
+}
+
+error::Error UpdateModule::ArtifactKeepPaused() {
+	return CallStateNoCapture(State::ArtifactKeepPaused);
+}
+
+error::Error UpdateModule::AsyncArtifactKeepPaused(
+	events::EventLoop &event_loop, StateFinishedHandler handler) {
+	return AsyncCallStateNoCapture(event_loop, State::ArtifactKeepPaused, handler);
 }
 
 error::Error UpdateModule::ArtifactCommit() {

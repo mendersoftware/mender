@@ -59,6 +59,8 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 		ctx.mender_context.GetConfig().retry_poll_interval_seconds,
 		ctx.mender_context.GetConfig().retry_poll_count,
 		StateEvent::Success),
+	keep_paused_before_reboot_state_(PauseBefore::ArtifactReboot),
+	keep_paused_before_commit_state_(PauseBefore::ArtifactCommit),
 	send_download_status_state_(deployments::DeploymentStatus::Downloading),
 	send_install_status_state_(deployments::DeploymentStatus::Installing),
 	send_reboot_status_state_(deployments::DeploymentStatus::Rebooting),
@@ -206,10 +208,13 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(ss.failure_enter_,                       se::StateLoopDetected,           state_loop_state_,                       tf::Immediate);
 
 
-	main_states_.AddTransition(update_check_reboot_state_,              se::Success,                     pause_before_reboot_state_,              tf::Immediate);
+	main_states_.AddTransition(update_check_reboot_state_,              se::Success,                     keep_paused_before_reboot_state_,        tf::Immediate);
 	main_states_.AddTransition(update_check_reboot_state_,              se::NothingToDo,                 update_before_commit_state_,             tf::Immediate);
 	main_states_.AddTransition(update_check_reboot_state_,              se::Failure,                     update_check_rollback_state_,            tf::Immediate);
 	main_states_.AddTransition(update_check_reboot_state_,              se::StateLoopDetected,           state_loop_state_,                       tf::Immediate);
+
+	main_states_.AddTransition(keep_paused_before_reboot_state_,        se::Success,                     pause_before_reboot_state_,              tf::Immediate);
+	main_states_.AddTransition(keep_paused_before_reboot_state_,        se::Failure,                     update_check_rollback_state_,            tf::Immediate);
 
 	main_states_.AddTransition(pause_before_reboot_state_,              se::Success,                     send_reboot_status_state_,               tf::Immediate);
 	main_states_.AddTransition(pause_before_reboot_state_,              se::DeploymentPaused,            paused_state_,                           tf::Immediate);
@@ -236,7 +241,10 @@ StateMachine::StateMachine(Context &ctx, events::EventLoop &event_loop) :
 	main_states_.AddTransition(ss.reboot_leave_,                        se::Failure,                     ss.reboot_error_,                        tf::Immediate);
 
 	// Cannot fail.
-	main_states_.AddTransition(update_before_commit_state_,             se::Success,                     pause_before_commit_state_,              tf::Immediate);
+	main_states_.AddTransition(update_before_commit_state_,             se::Success,                     keep_paused_before_commit_state_,        tf::Immediate);
+
+	main_states_.AddTransition(keep_paused_before_commit_state_,        se::Success,                     pause_before_commit_state_,              tf::Immediate);
+	main_states_.AddTransition(keep_paused_before_commit_state_,        se::Failure,                     update_check_rollback_state_,            tf::Immediate);
 
 	main_states_.AddTransition(pause_before_commit_state_,              se::Success,                     send_commit_status_state_,               tf::Immediate);
 	main_states_.AddTransition(pause_before_commit_state_,              se::DeploymentPaused,            paused_state_,                           tf::Immediate);
@@ -493,13 +501,13 @@ void StateMachine::LoadStateFromDb() {
 		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
 
 	} else if (state == ctx_.kUpdateStatePauseBeforeArtifactReboot) {
-		// For now also after a device reboot, even if the bootloader has switched or rolled
-		// back the update by then (MEN-10364). Same for the commit pause below.
-		main_states_.SetState(pause_before_reboot_state_);
+		// The device may have rebooted while we were paused, so let the Update Module keep the
+		// update from being rolled back first. Same for the commit pause below.
+		main_states_.SetState(keep_paused_before_reboot_state_);
 		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
 
 	} else if (state == ctx_.kUpdateStatePauseBeforeArtifactCommit) {
-		main_states_.SetState(pause_before_commit_state_);
+		main_states_.SetState(keep_paused_before_commit_state_);
 		deployment_tracking_.states_.SetState(deployment_tracking_.no_failures_state_);
 
 	} else {
