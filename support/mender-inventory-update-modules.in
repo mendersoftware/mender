@@ -9,12 +9,15 @@ set -e
 
 RESET_INVENTORY="true"
 
-if [ ! -d /usr/share/mender/modules/ ]; then
+# Default to the install location, see support/CMakeLists.txt
+mender_data_dir=${MENDER_DATA_DIR:-@CMAKE_INSTALL_FULL_DATAROOTDIR@/mender}
+
+if [ ! -d "$mender_data_dir/modules/" ]; then
     echo update_modules=""
     exit 0
 fi
 
-for file in /usr/share/mender/modules/*/*; do
+for file in "$mender_data_dir"/modules/*/*; do
     if [ ! -x "${file}" ]; then
       continue
     fi
