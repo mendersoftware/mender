@@ -153,6 +153,32 @@ exit 1
 	EXPECT_EQ(proc.GetExitStatus(), 1);
 }
 
+TEST_F(ProcessesTests, GenerateLineDataTimeoutWithOngoingOutputTest) {
+	// Keeps printing after the timeout and ignores SIGTERM, so it is still writing output
+	// while it is being terminated.
+	string script = R"(#!/bin/sh
+trap '' TERM
+while true; do
+    echo "Still running"
+    sleep 0.01
+done
+)";
+	auto ret = PrepareTestScript(script);
+	ASSERT_TRUE(ret);
+
+	procs::Process proc({TestScriptPath()});
+	ProcessesTestsHelper::GetMaxTerminationTime(proc) = chrono::seconds(1);
+
+	auto ex_line_data = proc.GenerateLineData(chrono::milliseconds(500));
+	ASSERT_FALSE(ex_line_data);
+	EXPECT_EQ(ex_line_data.error().code, make_error_condition(errc::timed_out));
+
+	// The process, and with it the output reader thread, must be gone before
+	// GenerateLineData() returns, otherwise the output is written into its out-of-scope
+	// local variables.
+	EXPECT_EQ(ProcessesTestsHelper::GetNativeProc(proc), nullptr);
+}
+
 TEST_F(ProcessesTests, StartInBackground) {
 	mtesting::TemporaryDirectory tmpdir;
 
