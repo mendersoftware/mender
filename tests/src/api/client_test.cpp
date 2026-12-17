@@ -513,6 +513,131 @@ TEST_F(APIClientTests, ClientReauthenticationTest) {
 #endif // MENDER_USE_DBUS
 }
 
+#ifdef MENDER_USE_DBUS
+// The server answers the first request with 401 and the request repeated with
+// the new token with `second_status`. Returns how many times the header and
+// body handlers given to api::HTTPClient::AsyncCall() were called, and the
+// status code the header handler saw.
+struct ReauthResult {
+	int header_handler_calls {0};
+	int body_handler_calls {0};
+	unsigned last_status {0};
+};
+
+static ReauthResult RunReauthenticationWithStatus(unsigned second_status) {
+	const string JWT_TOKEN1 = "FOOBARJWTTOKEN1";
+	const string JWT_TOKEN2 = "FOOBARJWTTOKEN2";
+	const string SERVER_URL = "http://127.0.0.1:" + TEST_PORT;
+	const string test_uri = "/test/uri";
+	const string error_body = R"({"error": "some error"})";
+
+	TestEventLoop loop;
+
+	http::ServerConfig server_config;
+	http::Server server(server_config, loop);
+	int requests_received = 0;
+	server.AsyncServeUrl(
+		SERVER_URL,
+		[JWT_TOKEN1, JWT_TOKEN2, &requests_received](http::ExpectedIncomingRequestPtr exp_req) {
+			ASSERT_TRUE(exp_req) << exp_req.error().String();
+			auto req = exp_req.value();
+			auto ex_auth = req->GetHeader("Authorization");
+			ASSERT_TRUE(ex_auth);
+			EXPECT_EQ(
+				ex_auth.value(), "Bearer " + (requests_received == 0 ? JWT_TOKEN1 : JWT_TOKEN2));
+			req->SetBodyWriter(make_shared<io::Discard>());
+		},
+		[second_status, error_body, &requests_received](http::ExpectedIncomingRequestPtr exp_req) {
+			ASSERT_TRUE(exp_req) << exp_req.error().String();
+			auto result = exp_req.value()->MakeResponse();
+			ASSERT_TRUE(result);
+			auto resp = result.value();
+			if (requests_received++ == 0) {
+				resp->SetStatusCodeAndMessage(http::StatusUnauthorized, "Unauthorized");
+			} else {
+				resp->SetStatusCodeAndMessage(second_status, "Some error");
+				resp->SetBodyReader(make_shared<io::StringReader>(error_body));
+				resp->SetHeader("Content-Length", to_string(error_body.size()));
+			}
+			resp->AsyncReply([](error::Error err) { ASSERT_EQ(error::NoError, err); });
+		});
+
+	dbus::DBusServer dbus_server {loop, "io.mender.AuthenticationManager"};
+	auto dbus_obj = make_shared<dbus::DBusObject>("/io/mender/AuthenticationManager");
+	dbus_obj->AddMethodHandler<dbus::ExpectedStringPair>(
+		"io.mender.Authentication1", "GetJwtToken", [JWT_TOKEN1, SERVER_URL]() {
+			return dbus::StringPair {JWT_TOKEN1, SERVER_URL};
+		});
+	dbus_obj->AddMethodHandler<expected::ExpectedBool>(
+		"io.mender.Authentication1", "FetchJwtToken", [&dbus_server, JWT_TOKEN2, SERVER_URL]() {
+			dbus_server.EmitSignal<dbus::StringPair>(
+				"/io/mender/AuthenticationManager",
+				"io.mender.Authentication1",
+				"JwtTokenStateChange",
+				dbus::StringPair {JWT_TOKEN2, SERVER_URL});
+			return true;
+		});
+	dbus_server.AdvertiseObject(dbus_obj);
+
+	auth::AuthenticatorDBus authenticator {loop, chrono::seconds {2}};
+
+	http::ClientConfig client_config {""};
+	api::HTTPClient client {client_config, loop, authenticator};
+
+	auto req = make_shared<api::APIRequest>();
+	req->SetPath(test_uri);
+	req->SetMethod(http::Method::GET);
+
+	ReauthResult result;
+	events::Timer timer {loop};
+	client.AsyncCall(
+		req,
+		[&result, &timer, &loop](http::ExpectedIncomingResponsePtr exp_resp) {
+			result.header_handler_calls++;
+			ASSERT_TRUE(exp_resp) << exp_resp.error().String();
+			auto resp = exp_resp.value();
+			result.last_status = resp->GetStatusCode();
+			resp->SetBodyWriter(make_shared<io::Discard>());
+
+			// Give the body handler a chance to run, whether it should or not.
+			timer.AsyncWait(chrono::seconds(1), [&loop](error::Error err) { loop.Stop(); });
+		},
+		[&result](http::ExpectedIncomingResponsePtr exp_resp) { result.body_handler_calls++; });
+
+	loop.Run();
+
+	EXPECT_EQ(requests_received, 2);
+	return result;
+}
+#endif // MENDER_USE_DBUS
+
+TEST_F(APIClientTests, ClientReauthenticationTooManyRequestsTest) {
+#ifndef MENDER_USE_DBUS
+	GTEST_SKIP();
+#else
+	// 429 is handled by the header handler, also when it comes in response to
+	// the request repeated after reauthentication. Calling the body handler as
+	// well reports the same response twice (MEN-10513).
+	auto result = RunReauthenticationWithStatus(http::StatusTooManyRequests);
+	EXPECT_EQ(result.header_handler_calls, 1);
+	EXPECT_EQ(result.last_status, http::StatusTooManyRequests);
+	EXPECT_EQ(result.body_handler_calls, 0);
+#endif // MENDER_USE_DBUS
+}
+
+TEST_F(APIClientTests, ClientReauthenticationUnauthorizedAgainTest) {
+#ifndef MENDER_USE_DBUS
+	GTEST_SKIP();
+#else
+	// A second 401 is not followed by another reauthentication, so it must
+	// reach both handlers like any other error response.
+	auto result = RunReauthenticationWithStatus(http::StatusUnauthorized);
+	EXPECT_EQ(result.header_handler_calls, 1);
+	EXPECT_EQ(result.last_status, http::StatusUnauthorized);
+	EXPECT_EQ(result.body_handler_calls, 1);
+#endif // MENDER_USE_DBUS
+}
+
 TEST_F(APIClientTests, ClientEarlyAuthErrorTest) {
 #ifndef MENDER_USE_DBUS
 	GTEST_SKIP();
