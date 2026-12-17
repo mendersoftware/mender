@@ -394,6 +394,23 @@ ExpectedBool MenderConfigFromFile::LoadFile(const string &path) {
 		}
 	}
 
+	e_cfg_value = cfg_json.Get("HttpConnectTimeoutSeconds");
+	if (e_cfg_value) {
+		const json::Json value_json = e_cfg_value.value();
+		// Rejected rather than ignored like most invalid values, so that a mistyped override
+		// doesn't silently leave the default in place. `IsInt64()` excludes floats and booleans,
+		// which `Get<int>()` would convert.
+		const auto e_cfg_int = value_json.Get<int>();
+		if (!value_json.IsInt64() || !e_cfg_int || e_cfg_int.value() <= 0) {
+			auto err = MakeError(
+				ConfigParserErrorCode::ValidationError,
+				"HttpConnectTimeoutSeconds must be a positive integer");
+			return expected::unexpected(err);
+		}
+		this->http_connect_timeout_seconds = e_cfg_int.value();
+		applied = true;
+	}
+
 	const auto e_states = cfg_json.Get("PauseBefore").and_then(json::ToStringVector);
 	if (e_states) {
 		this->pause_before = e_states.value();

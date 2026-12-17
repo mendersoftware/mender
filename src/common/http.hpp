@@ -15,6 +15,7 @@
 #ifndef MENDER_COMMON_HTTP_HPP
 #define MENDER_COMMON_HTTP_HPP
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <memory>
@@ -444,6 +445,18 @@ struct ClientConfig {
 	// and never answers wedges the client permanently. Does not apply to connections handed over
 	// after 101 Switching Protocols; see `Client::DisarmStreamTimeout()`.
 	common::def_value<int, kDefaultStreamTimeoutSeconds> stream_timeout_seconds;
+
+	// Deadline for TCP connection establishment: from the start of the first connection attempt
+	// until the TCP handshake with one of the resolved addresses completes, one budget shared by
+	// all attempts. The addresses are those of the proxy when one is used. Not covered: name
+	// resolution before it, bounded only by the system resolver's own timeouts, and the proxy
+	// CONNECT exchange and TLS handshake after it, bounded by `stream_timeout_seconds`. Must be
+	// positive. Set from `HttpConnectTimeoutSeconds` in mender.conf.
+	common::def_value<
+		int,
+		mender::client_shared::config_parser::MenderConfigFromFile::
+			kHttp_connect_timeout_seconds_default>
+		connect_timeout_seconds;
 };
 
 enum class TransactionStatus {
@@ -460,6 +473,65 @@ enum class TransactionStatus {
 static inline bool AtLeast(TransactionStatus status, TransactionStatus expected_status) {
 	return static_cast<int>(status) >= static_cast<int>(expected_status);
 }
+
+#ifdef MENDER_USE_BOOST_BEAST
+// Orders resolved endpoints for connection attempts as RFC 8305, section 4 describes: alternating
+// address families, starting with the family of the resolver's first (most preferred) endpoint.
+vector<tcp::endpoint> InterleaveAddressFamilies(const vector<tcp::endpoint> &endpoints);
+
+// Connects to the first reachable endpoint, implementing the address interleaving (section 4) and
+// connection racing (section 5) of Happy Eyeballs v2 (RFC 8305). Name resolution is not raced
+// (section 3): the caller passes the complete resolver result.
+//
+// Attempts start one at a time in `InterleaveAddressFamilies()` order. The next one starts when
+// the previous one has gone unanswered for the connection attempt delay, or as soon as it fails,
+// but never within 10 ms of the previous start. The first attempt to succeed wins and all others
+// are closed. If none has succeeded by the connect timeout, all are closed and the handler gets
+// `errc::timed_out`.
+//
+// Without this, an address family which is configured but silently dropped upstream (typical for
+// IPv6 behind consumer routers) holds up every connection for the OS TCP connect timeout, about
+// two minutes on Linux, before the other family is tried.
+class HappyEyeballsConnector : public enable_shared_from_this<HappyEyeballsConnector> {
+public:
+	// Called exactly once, unless `Cancel()` is called first. On success `socket` is connected
+	// to `endpoint`. On failure `ec` is the error of the last attempt, or `errc::timed_out`.
+	using Handler =
+		function<void(const error_code &ec, tcp::socket &socket, const tcp::endpoint &endpoint)>;
+
+	// `attempt_delay` is clamped to 100 ms - 2 s. `connect_timeout` must be positive.
+	HappyEyeballsConnector(
+		asio::io_context &io_context,
+		chrono::milliseconds attempt_delay,
+		chrono::milliseconds connect_timeout,
+		log::Logger logger);
+
+	// May only be called once per instance.
+	void AsyncConnect(const vector<tcp::endpoint> &endpoints, Handler handler);
+	void Cancel();
+
+private:
+	void StartNextAttempt();
+	void ScheduleNextAttempt(chrono::steady_clock::time_point when);
+	void AttemptHandler(size_t index, const error_code &ec);
+	void Finish(const error_code &ec, size_t index);
+
+	asio::io_context &io_context_;
+	chrono::milliseconds attempt_delay_;
+	chrono::milliseconds connect_timeout_;
+	log::Logger logger_;
+	asio::steady_timer attempt_delay_timer_;
+	asio::steady_timer connect_timer_;
+	chrono::steady_clock::time_point last_attempt_start_;
+
+	vector<tcp::endpoint> endpoints_;
+	vector<unique_ptr<tcp::socket>> sockets_;
+	size_t attempts_in_progress_ {0};
+	error_code last_error_;
+	Handler handler_;
+	bool done_ {true};
+};
+#endif // MENDER_USE_BOOST_BEAST
 
 // Interface which manages one connection, and its requests and responses (one at a time).
 class ClientInterface {
@@ -554,11 +626,10 @@ private:
 	};
 
 	boost::asio::ip::tcp::resolver resolver_;
+	shared_ptr<HappyEyeballsConnector> connector_;
 	shared_ptr<ssl::stream<ssl::stream<beast::tcp_stream>>> stream_;
 
 	vector<uint8_t> body_buffer_;
-
-	asio::ip::tcp::resolver::results_type resolver_results_;
 
 	// The reason that these are inside a struct is a bit complicated. We need to deal with what
 	// may be a bug in Boost Beast: Parsers and serializers can access the corresponding request

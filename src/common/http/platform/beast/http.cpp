@@ -292,6 +292,192 @@ expected::ExpectedBool HasBody(
 	return false;
 }
 
+vector<tcp::endpoint> InterleaveAddressFamilies(const vector<tcp::endpoint> &endpoints) {
+	if (endpoints.empty()) {
+		return {};
+	}
+
+	const bool prefer_v6 = endpoints.front().address().is_v6();
+	vector<tcp::endpoint> preferred;
+	vector<tcp::endpoint> other;
+	for (const auto &endpoint : endpoints) {
+		if (endpoint.address().is_v6() == prefer_v6) {
+			preferred.push_back(endpoint);
+		} else {
+			other.push_back(endpoint);
+		}
+	}
+
+	vector<tcp::endpoint> interleaved;
+	interleaved.reserve(endpoints.size());
+	for (size_t i = 0; i < max(preferred.size(), other.size()); i++) {
+		if (i < preferred.size()) {
+			interleaved.push_back(preferred[i]);
+		}
+		if (i < other.size()) {
+			interleaved.push_back(other[i]);
+		}
+	}
+	return interleaved;
+}
+
+// RFC 8305, section 5: attempts MUST NOT start within 10 ms of each other, the delay between them
+// has a recommended minimum of 100 ms, and SHOULD have a maximum, recommended to be 2 s.
+static const chrono::milliseconds kMinimumAttemptSpacing {10};
+static const chrono::milliseconds kMinimumConnectionAttemptDelay {100};
+static const chrono::milliseconds kMaximumConnectionAttemptDelay {2000};
+// The "Connection Attempt Delay" recommended by RFC 8305, section 5.
+static const chrono::milliseconds kConnectionAttemptDelay {250};
+
+HappyEyeballsConnector::HappyEyeballsConnector(
+	asio::io_context &io_context,
+	chrono::milliseconds attempt_delay,
+	chrono::milliseconds connect_timeout,
+	log::Logger logger) :
+	io_context_ {io_context},
+	attempt_delay_ {
+		min(max(attempt_delay, kMinimumConnectionAttemptDelay), kMaximumConnectionAttemptDelay)},
+	connect_timeout_ {connect_timeout},
+	logger_ {std::move(logger)},
+	attempt_delay_timer_ {io_context},
+	connect_timer_ {io_context} {
+	assert(connect_timeout_ > chrono::milliseconds::zero());
+}
+
+void HappyEyeballsConnector::AsyncConnect(const vector<tcp::endpoint> &endpoints, Handler handler) {
+	// Single use: completions of aborted attempts may still arrive after `Finish()` or
+	// `Cancel()`, and are only told apart from a new round by `done_` staying true.
+	assert(sockets_.empty());
+
+	endpoints_ = InterleaveAddressFamilies(endpoints);
+	handler_ = handler;
+	done_ = false;
+
+	auto self = shared_from_this();
+	if (endpoints_.empty()) {
+		asio::post(io_context_, [self]() {
+			if (!self->done_) {
+				self->Finish(make_error_code(errc::host_unreachable), 0);
+			}
+		});
+		return;
+	}
+
+	connect_timer_.expires_after(connect_timeout_);
+	connect_timer_.async_wait([self](const error_code &ec) {
+		if (!ec && !self->done_) {
+			self->logger_.Debug(
+				"No connection attempt succeeded within "
+				+ to_string(self->connect_timeout_.count()) + " ms");
+			self->Finish(make_error_code(errc::timed_out), 0);
+		}
+	});
+
+	StartNextAttempt();
+}
+
+void HappyEyeballsConnector::Cancel() {
+	if (done_) {
+		return;
+	}
+	done_ = true;
+	attempt_delay_timer_.cancel();
+	connect_timer_.cancel();
+	for (auto &socket : sockets_) {
+		beast::error_code ec;
+		socket->close(ec);
+	}
+	handler_ = nullptr;
+}
+
+void HappyEyeballsConnector::StartNextAttempt() {
+	const size_t index = sockets_.size();
+	assert(index < endpoints_.size());
+
+	const auto &endpoint = endpoints_[index];
+	logger_.Debug("Connecting to " + endpoint.address().to_string());
+
+	last_attempt_start_ = chrono::steady_clock::now();
+	sockets_.push_back(make_unique<tcp::socket>(io_context_));
+	attempts_in_progress_++;
+
+	auto self = shared_from_this();
+	sockets_[index]->async_connect(
+		endpoint, [self, index](const error_code &ec) { self->AttemptHandler(index, ec); });
+
+	ScheduleNextAttempt(last_attempt_start_ + attempt_delay_);
+}
+
+void HappyEyeballsConnector::ScheduleNextAttempt(chrono::steady_clock::time_point when) {
+	const size_t next_index = sockets_.size();
+	if (next_index >= endpoints_.size()) {
+		return;
+	}
+
+	auto self = shared_from_this();
+	// Re-arming cancels the previous wait.
+	attempt_delay_timer_.expires_at(when);
+	attempt_delay_timer_.async_wait([self, next_index](const error_code &ec) {
+		// The index check discards an expiry which was already queued when the timer was
+		// re-armed.
+		if (!ec && !self->done_ && self->sockets_.size() == next_index) {
+			self->StartNextAttempt();
+		}
+	});
+}
+
+void HappyEyeballsConnector::AttemptHandler(size_t index, const error_code &ec) {
+	if (done_) {
+		return;
+	}
+	attempts_in_progress_--;
+
+	if (!ec) {
+		Finish(ec, index);
+		return;
+	}
+
+	logger_.Debug(
+		"Connection attempt to " + endpoints_[index].address().to_string()
+		+ " failed: " + ec.message());
+	last_error_ = ec;
+	beast::error_code close_ec;
+	sockets_[index]->close(close_ec);
+
+	if (sockets_.size() < endpoints_.size()) {
+		// Don't wait out the delay after a failure, only the minimum spacing.
+		const auto earliest = last_attempt_start_ + kMinimumAttemptSpacing;
+		if (chrono::steady_clock::now() >= earliest) {
+			StartNextAttempt();
+		} else {
+			ScheduleNextAttempt(earliest);
+		}
+	} else if (attempts_in_progress_ == 0) {
+		Finish(last_error_, index);
+	}
+}
+
+void HappyEyeballsConnector::Finish(const error_code &ec, size_t index) {
+	done_ = true;
+	attempt_delay_timer_.cancel();
+	connect_timer_.cancel();
+
+	tcp::socket socket(io_context_);
+	tcp::endpoint endpoint;
+	if (!ec) {
+		socket = std::move(*sockets_[index]);
+		endpoint = endpoints_[index];
+	}
+	for (auto &other : sockets_) {
+		beast::error_code close_ec;
+		other->close(close_ec);
+	}
+
+	auto handler = std::move(handler_);
+	handler_ = nullptr;
+	handler(ec, socket, endpoint);
+}
+
 Client::Client(
 	const ClientConfig &client, events::EventLoop &event_loop, const string &logger_name) :
 	event_loop_ {event_loop},
@@ -413,6 +599,11 @@ error::Error Client::AsyncCall(
 	if (!header_handler || !body_handler) {
 		return error::MakeError(
 			error::ProgrammingError, "header_handler and body_handler can not be nullptr");
+	}
+
+	if (client_config_.connect_timeout_seconds <= 0) {
+		return error::MakeError(
+			error::ProgrammingError, "connect_timeout_seconds must be positive");
 	}
 
 	if (req->address_.protocol != "http" && req->address_.protocol != "https") {
@@ -703,13 +894,6 @@ void Client::ResolveHandler(
 		logger_.Debug("Hostname " + request_->address_.host + " resolved to " + ips);
 	}
 
-	resolver_results_ = results;
-
-	stream_ = make_shared<ssl::stream<ssl::stream<beast::tcp_stream>>>(
-		ssl::stream<beast::tcp_stream>(
-			beast::tcp_stream(GetAsioIoContext(event_loop_)), ssl_ctx_[0]),
-		ssl_ctx_[1]);
-
 	if (response_data_.response_buffer_) {
 		// We can reuse this if preexisting, just make sure we start with a
 		// clean state (while avoiding shrinking/discarding the buffer, see
@@ -735,15 +919,35 @@ void Client::ResolveHandler(
 			body_buffer_.size() - response_data_.response_buffer_->size());
 	}
 
+	vector<tcp::endpoint> endpoints;
+	for (const auto &result : results) {
+		endpoints.push_back(result.endpoint());
+	}
+
 	auto &cancelled = cancelled_;
 
-	// No timeout armed here: this connects on `lowest_layer()`, the raw socket, which bypasses the
-	// `beast::tcp_stream` timeout. Connect is bounded by the OS; later operations arm their own.
-	asio::async_connect(
-		stream_->lowest_layer(),
-		resolver_results_,
-		[this, cancelled](const error_code &ec, const asio::ip::tcp::endpoint &endpoint) {
+	// No stream timeout armed here: the connector enforces its own connect timeout. Later
+	// operations arm their own.
+	connector_ = make_shared<HappyEyeballsConnector>(
+		GetAsioIoContext(event_loop_),
+		kConnectionAttemptDelay,
+		chrono::seconds(client_config_.connect_timeout_seconds),
+		log::Logger(logger_name_).WithFields(log::LogField("url", request_->orig_address_)));
+	connector_->AsyncConnect(
+		endpoints,
+		[this, cancelled](
+			const error_code &ec, tcp::socket &socket, const asio::ip::tcp::endpoint &endpoint) {
 			if (!*cancelled) {
+				if (ec) {
+					CallErrorHandler(ec, request_, header_handler_);
+					return;
+				}
+
+				stream_ = make_shared<ssl::stream<ssl::stream<beast::tcp_stream>>>(
+					ssl::stream<beast::tcp_stream>(
+						beast::tcp_stream(std::move(socket)), ssl_ctx_[0]),
+					ssl_ctx_[1]);
+
 				switch (socket_mode_) {
 				case SocketMode::TlsTls:
 					// Should never happen because we always need to handshake
@@ -1350,6 +1554,10 @@ void Client::Cancel() {
 
 void Client::DoCancel() {
 	resolver_.cancel();
+	if (connector_) {
+		connector_->Cancel();
+		connector_.reset();
+	}
 	if (stream_) {
 		beast::error_code ec;
 		stream_->lowest_layer().cancel(ec);
