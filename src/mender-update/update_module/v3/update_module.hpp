@@ -230,6 +230,7 @@ private:
 		bool module_has_finished_download_ {false};
 		bool downloading_to_files_ {false};
 		bool downloading_with_sizes_ {false};
+		bool interactive_ {false};
 	};
 	unique_ptr<DownloadData> download_;
 
