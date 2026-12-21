@@ -197,6 +197,9 @@ public:
 	/** States the daemon pauses a deployment before */
 	vector<string> pause_before;
 
+	/** How long the daemon holds a paused deployment before failing it */
+	int pause_timeout_seconds = 604800; // 7 days
+
 	/**
 	 * Loads values from the given file and overrides the current values of the
 	 * respective above fields with them.

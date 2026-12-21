@@ -178,6 +178,9 @@ The module can respond with the following responses:
 * the pause starts
 * Mender starts again while the update is paused, for example after a reboot
 
+If Mender has recorded that the pause timed out or the restart count exceeds
+the limit, it skips `ArtifactKeepPaused` and checks for rollback.
+
 It should be used to verify that the update has not been rolled back by an
 external component, such as a watch dog or the boot loader, and to make sure
 that a reboot while paused does not roll it back either, for example by
@@ -256,8 +259,10 @@ The module can respond with the following responses:
   * `ArtifactReboot`
   * `ArtifactVerifyReboot`
   * `ArtifactCommit`
-* `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
+* Or `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
   started again
+* Or a pause before `ArtifactReboot` or `ArtifactCommit` times out, or Mender
+  restarts too many times during it
 
 It should be used to roll back to the previously installed software, either by
 restoring a backup or deactivating the new software so that the old software
@@ -306,6 +311,8 @@ failure the system may be left in a permanently inconsistent state**.
   `ArtifactCommit` has failed or experiences a spontaneous reboot
 * `SupportsArtifactKeepPaused` or `ArtifactKeepPaused` fails after Mender has
   started again
+* A pause before `ArtifactReboot` or `ArtifactCommit` times out, or Mender
+  restarts too many times during it
 * Executes after `ArtifactRollback` and `ArtifactRollbackReboot`, if they
   execute at all
 

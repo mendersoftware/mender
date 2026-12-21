@@ -83,6 +83,7 @@ const string complete_config = R"({
   "RetryDownloadCount" : 15,
 
   "PauseBefore": ["ArtifactInstall", "ArtifactCommit"],
+  "PauseTimeoutSeconds": 3600,
 
   "extra": ["this", "should", "be", "ignored"]
 })";
@@ -130,6 +131,7 @@ TEST(ConfigParserDefaultsTests, ConfigParserDefaults) {
 	EXPECT_EQ(mc.retry_download_count, 10);
 
 	EXPECT_EQ(mc.pause_before.size(), 0);
+	EXPECT_EQ(mc.pause_timeout_seconds, 604800);
 }
 
 TEST_F(ConfigParserTests, LoadComplete) {
@@ -179,6 +181,7 @@ TEST_F(ConfigParserTests, LoadComplete) {
 	EXPECT_EQ(mc.retry_download_count, 15);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
+	EXPECT_EQ(mc.pause_timeout_seconds, 3600);
 }
 
 TEST_F(ConfigParserTests, LoadPartial) {
@@ -231,6 +234,7 @@ TEST_F(ConfigParserTests, LoadPartial) {
 	EXPECT_EQ(mc.retry_download_count, 10);
 
 	EXPECT_EQ(mc.pause_before.size(), 0);
+	EXPECT_EQ(mc.pause_timeout_seconds, 604800);
 }
 
 TEST_F(ConfigParserTests, LoadOverrides) {
@@ -301,6 +305,7 @@ TEST_F(ConfigParserTests, LoadOverrides) {
 	EXPECT_EQ(mc.retry_download_count, 20);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
+	EXPECT_EQ(mc.pause_timeout_seconds, 3600);
 }
 
 TEST_F(ConfigParserTests, LoadNoOverrides) {
@@ -358,6 +363,7 @@ TEST_F(ConfigParserTests, LoadNoOverrides) {
 	EXPECT_EQ(mc.retry_download_count, 15);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
+	EXPECT_EQ(mc.pause_timeout_seconds, 3600);
 }
 
 TEST_F(ConfigParserTests, LoadInvalidOverrides) {
@@ -415,6 +421,7 @@ TEST_F(ConfigParserTests, LoadInvalidOverrides) {
 	EXPECT_EQ(mc.retry_download_count, 15);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
+	EXPECT_EQ(mc.pause_timeout_seconds, 3600);
 }
 
 TEST_F(ConfigParserTests, LoadOverridesExtra) {
@@ -480,6 +487,7 @@ TEST_F(ConfigParserTests, LoadOverridesExtra) {
 	EXPECT_EQ(mc.retry_download_count, 25);
 
 	EXPECT_EQ(mc.pause_before, (vector<string> {"ArtifactInstall", "ArtifactCommit"}));
+	EXPECT_EQ(mc.pause_timeout_seconds, 3600);
 }
 
 TEST_F(ConfigParserTests, LoadOverridesExtraArrayItems) {
@@ -587,6 +595,7 @@ TEST_F(ConfigParserTests, LoadAndReset) {
 	EXPECT_EQ(mc.retry_download_count, 10);
 
 	EXPECT_EQ(mc.pause_before.size(), 0);
+	EXPECT_EQ(mc.pause_timeout_seconds, 604800);
 }
 
 TEST_F(ConfigParserTests, ArtifactVerifyKeyNameCollision) {

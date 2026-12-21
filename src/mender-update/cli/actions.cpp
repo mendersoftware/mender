@@ -319,6 +319,10 @@ error::Error DaemonAction::Execute(context::MenderContext &main_context) {
 		return pause_before.error();
 	}
 	ctx.pause_before = pause_before.value();
+	if (main_context.GetConfig().pause_timeout_seconds < 1) {
+		return context::MakeError(
+			context::ValueError, "PauseTimeoutSeconds must be at least 1 second");
+	}
 
 #if not defined(MENDER_USE_DBUS) and defined(MENDER_EMBED_MENDER_AUTH)
 	// Passphrase is not currently supported when launching from mender-update cli.

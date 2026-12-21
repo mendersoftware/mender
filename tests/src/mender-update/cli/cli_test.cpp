@@ -96,6 +96,24 @@ TEST(CliTest, DaemonFailsOnInvalidPauseBefore) {
 		"Could not fulfill request: Value error: Invalid PauseBefore value 'Bogus', must be one of: Download, ArtifactInstall, ArtifactReboot, ArtifactCommit\n");
 }
 
+TEST(CliTest, DaemonFailsOnZeroPauseTimeout) {
+	mtesting::TemporaryDirectory tmpdir;
+
+	const string conf_file = path::Join(tmpdir.Path(), "mender.conf");
+	{
+		ofstream f(conf_file);
+		f << R"({"PauseTimeoutSeconds": 0})";
+		ASSERT_TRUE(f.good());
+	}
+
+	mtesting::RedirectStreamOutputs redirect_output;
+	vector<string> args {"--config", conf_file, "--datastore", tmpdir.Path(), "daemon"};
+	EXPECT_EQ(cli::Main(args), 1);
+	EXPECT_EQ(
+		redirect_output.GetCerr(),
+		"Could not fulfill request: Value error: PauseTimeoutSeconds must be at least 1 second\n");
+}
+
 TEST(CliTest, ShowArtifact) {
 	mtesting::TemporaryDirectory tmpdir;
 

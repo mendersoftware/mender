@@ -119,6 +119,9 @@ struct StateTransitionsTestCase {
 	int restarts_when_paused {0};
 	bool keep_paused_supported {false};
 	bool keep_paused_file_tree_missing {false};
+	// Sets PauseTimeoutSeconds to 1 and runs the deployment to its end, instead of
+	// stopping at the pause.
+	bool pause_times_out {false};
 };
 
 
@@ -442,6 +445,8 @@ vector<StateTransitionsTestCase> idle_and_sync_test_cases {
 		.stop_after_n_deployments = 2,
 	},
 };
+
+constexpr int kPauseRestartLimit = 28;
 
 vector<StateTransitionsTestCase> GenerateStateTransitionsTestCases() {
 	return {
@@ -3596,6 +3601,160 @@ vector<StateTransitionsTestCase> GenerateStateTransitionsTestCases() {
 			.keep_paused_supported = true,
 			.keep_paused_file_tree_missing = true,
 		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactInstall_timed_out",
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"failure",
+				},
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactInstall},
+			.pause_times_out = true,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactReboot_timed_out",
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactRollback_Enter_00",
+					"ArtifactRollback",
+					"ArtifactRollback_Leave_00",
+					"ArtifactRollbackReboot_Enter_00",
+					"ArtifactRollbackReboot",
+					"ArtifactVerifyRollbackReboot",
+					"ArtifactRollbackReboot_Leave_00",
+					"ArtifactFailure_Enter_00",
+					"ArtifactFailure",
+					"ArtifactFailure_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"failure",
+				},
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactReboot},
+			.pause_times_out = true,
+		},
+
+		StateTransitionsTestCase {
+			.case_name = "Pause_before_ArtifactCommit_restarted_too_many_times",
+			// As when the new rootfs crashes over and over. The start after the restart limit
+			// rolls back instead of pausing again, before ArtifactKeepPaused runs.
+			.state_chain =
+				{
+					"Download_Enter_00",
+					"ProvidePayloadFileSizes",
+					"Download",
+					"Download_Leave_00",
+					"ArtifactInstall_Enter_00",
+					"ArtifactInstall",
+					"ArtifactInstall_Leave_00",
+					"ArtifactReboot_Enter_00",
+					"ArtifactReboot",
+					"ArtifactVerifyReboot",
+					"ArtifactReboot_Leave_00",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactKeepPaused",
+					"Paused_ArtifactCommit",
+					"ArtifactRollback_Enter_00",
+					"ArtifactRollback",
+					"ArtifactRollback_Leave_00",
+					"ArtifactRollbackReboot_Enter_00",
+					"ArtifactRollbackReboot",
+					"ArtifactVerifyRollbackReboot",
+					"ArtifactRollbackReboot_Leave_00",
+					"ArtifactFailure_Enter_00",
+					"ArtifactFailure",
+					"ArtifactFailure_Leave_00",
+					"Cleanup",
+				},
+			.status_log =
+				{
+					"downloading",
+					"installing",
+					"rebooting",
+					"failure",
+				},
+			.install_outcome = InstallOutcome::SuccessfulRollback,
+			.pause_before = {PauseBefore::ArtifactCommit},
+			.restarts_when_paused = kPauseRestartLimit + 1,
+			.keep_paused_supported = true,
+		},
 	};
 }
 
@@ -4147,6 +4306,9 @@ void StateTransitionsTestSubProcess(
 		config.paths.SetArtScriptsPath(path::Join(tmpdir, "artifact-scripts"));
 		config.paths.SetRootfsScriptsPath(path::Join(tmpdir, "rootfs-scripts"));
 		config.retry_poll_count = 10;
+		if (test.GetParam().pause_times_out) {
+			config.pause_timeout_seconds = 1;
+		}
 
 		string artifact_path;
 		if (test.GetParam().empty_payload_artifact) {
@@ -4226,7 +4388,7 @@ void StateTransitionsTestSubProcess(
 			state_machine.StopAfterDeployment();
 		}
 
-		// A paused deployment holds forever, so stop as soon as it pauses.
+		// A paused deployment holds until it times out, so stop as soon as it pauses.
 		events::Timer pause_check(event_loop);
 		function<void(error::Error)> stop_when_paused = [&](error::Error) {
 			if (ctx.deployment.paused_before) {
@@ -4244,7 +4406,7 @@ void StateTransitionsTestSubProcess(
 				pause_check.AsyncWait(chrono::milliseconds(10), stop_when_paused);
 			}
 		};
-		if (!test.GetParam().pause_before.empty()) {
+		if (!test.GetParam().pause_before.empty() && !test.GetParam().pause_times_out) {
 			pause_check.AsyncWait(chrono::milliseconds(10), stop_when_paused);
 		}
 
@@ -4994,6 +5156,161 @@ TEST(StateTest, UpdateControlCleanup) {
 	EXPECT_EQ(exp_data.error().code, kvdb::MakeError(kvdb::KeyError, "").code);
 }
 
+// A deployment paused before Download, restored from the database as after a restart.
+class PauseTimeoutTests : public testing::Test {
+public:
+	void SetUp() override {
+		config_.paths.SetDataStore(tmpdir_.Path());
+		main_context_ = make_unique<context::MenderContext>(config_);
+		ASSERT_EQ(main_context_->Initialize(), error::NoError);
+		ctx_ = make_unique<Context>(*main_context_, loop_);
+		ctx_->pause_before = {PauseBefore::Download};
+		ctx_->inventory_client = make_shared<NoopInventoryClient>();
+		ctx_->deployment_client =
+			make_shared<TestDeploymentClient>(loop_, "http://unused", status_log_);
+	}
+
+protected:
+	error::Error SavePause(int64_t remaining_seconds, int64_t restart_count) {
+		StateData state_data;
+		state_data.state = PauseBeforeToDbString(PauseBefore::Download);
+		state_data.update_info.pause_remaining_seconds = remaining_seconds;
+		state_data.update_info.pause_restart_count = restart_count;
+		return ctx_->SaveDeploymentStateData(state_data);
+	}
+
+	testing::StrictMock<MockPoster> poster_;
+	mtesting::TemporaryDirectory tmpdir_;
+	mtesting::TestEventLoop loop_;
+	conf::MenderConfig config_;
+	unique_ptr<context::MenderContext> main_context_;
+	unique_ptr<Context> ctx_;
+	const string status_log_ {path::Join(tmpdir_.Path(), "status.log")};
+};
+
+TEST_F(PauseTimeoutTests, SurvivesRestart) {
+	// Restarted with 1 second left. The pause must time out then instead of starting the
+	// default 7 days over. That happens during the inventory submission at startup, whose
+	// Sync_Enter script takes 2 seconds, so the timeout waits for it.
+	const string rootfs_scripts_dir = path::Join(tmpdir_.Path(), "rootfs-scripts");
+	config_.paths.SetRootfsScriptsPath(rootfs_scripts_dir);
+	ASSERT_TRUE(fs::create_directory(rootfs_scripts_dir));
+	const string script_path = path::Join(rootfs_scripts_dir, "Sync_Enter_00");
+	ofstream(script_path) << "#!/bin/sh\nsleep 2\n";
+	fs::permissions(script_path, fs::perms::owner_all);
+	ASSERT_EQ(SavePause(1, 0), error::NoError);
+
+	StateMachine state_machine {*ctx_, loop_};
+	state_machine.LoadStateFromDb();
+	state_machine.StopAfterDeployment();
+	ASSERT_EQ(state_machine.Run(), error::NoError);
+
+	EXPECT_TRUE(mtesting::FileContainsExactly(status_log_, "failure\n"));
+}
+
+TEST_F(PauseTimeoutTests, SavesTimeLeft) {
+	// A smaller configuration value must not replace the restored timeout. Exercise a real
+	// timer and read the checkpoint back without counting another restart.
+	config_.pause_timeout_seconds = 3;
+	ASSERT_EQ(SavePause(3600, 0), error::NoError);
+	ctx_->pause_checkpoint_interval = chrono::seconds(1);
+	events::Timer stop_timer(loop_);
+	stop_timer.AsyncWait(chrono::milliseconds(2500), [this](error::Error) { loop_.Stop(); });
+
+	StateMachine state_machine {*ctx_, loop_};
+	state_machine.LoadStateFromDb();
+	ASSERT_EQ(state_machine.Run(), error::NoError);
+	ASSERT_EQ(ctx_->deployment.paused_before, PauseBefore::Download);
+
+	auto bytes = main_context_->GetMenderStoreDB().Read(context::MenderContext::state_data_key);
+	ASSERT_TRUE(bytes) << bytes.error();
+	auto saved = json::Load(common::StringFromByteVector(*bytes));
+	ASSERT_TRUE(saved) << saved.error();
+	auto info = saved->Get("UpdateInfo");
+	ASSERT_TRUE(info) << info.error();
+	const auto remaining = info->Get("PauseRemainingSeconds").and_then(json::ToInt64);
+	ASSERT_TRUE(remaining) << remaining.error();
+	EXPECT_GT(*remaining, config_.pause_timeout_seconds);
+	EXPECT_LT(*remaining, 3600);
+	EXPECT_EQ(info->Get("PauseRestartCount").and_then(json::ToInt64).value_or(-1), 0);
+}
+
+TEST_F(PauseTimeoutTests, TimesOutAfterCheckpoint) {
+	// Restarted with 2 seconds left and a checkpoint every second, so the pause saves the time
+	// left once and then has to keep waiting for the timeout.
+	ASSERT_EQ(SavePause(2, 0), error::NoError);
+	ctx_->pause_checkpoint_interval = chrono::seconds(1);
+
+	StateMachine state_machine {*ctx_, loop_};
+	state_machine.LoadStateFromDb();
+	state_machine.StopAfterDeployment();
+	ASSERT_EQ(state_machine.Run(), error::NoError);
+
+	EXPECT_TRUE(mtesting::FileContainsExactly(status_log_, "failure\n"));
+}
+
+TEST_F(PauseTimeoutTests, FailsAfterTooManyRestarts) {
+	// Restarted once more than the limit allows, as in a crash loop. The deployment fails
+	// instead of pausing again, with nothing to roll back before Download.
+	ASSERT_EQ(SavePause(3600, kPauseRestartLimit), error::NoError);
+
+	StateMachine state_machine {*ctx_, loop_};
+	state_machine.LoadStateFromDb();
+	state_machine.StopAfterDeployment();
+	ASSERT_EQ(state_machine.Run(), error::NoError);
+
+	EXPECT_TRUE(mtesting::FileContainsExactly(status_log_, "failure\n"));
+}
+
+TEST_F(PauseTimeoutTests, ExpirySurvivesRestartBeforeRollbackCheck) {
+	// Stop when the timer posts the timeout, before the state machine can act on it.
+	config_.pause_timeout_seconds = 1;
+	ctx_->deployment.state_data = make_unique<StateData>();
+	testing::InSequence sequence;
+	EXPECT_CALL(poster_, PostEvent(StateEvent::DeploymentPaused));
+	EXPECT_CALL(poster_, PostEvent(StateEvent::Failure));
+	EXPECT_CALL(poster_, PostEvent(StateEvent::PauseTimedOut)).WillOnce([this](StateEvent) {
+		loop_.Stop();
+	});
+	PauseBeforeState state {PauseBefore::Download};
+	state.OnEnter(*ctx_, poster_);
+	loop_.Run();
+	EXPECT_FALSE(ctx_->deployment.paused_before);
+
+	// Removing PauseBefore on restart must not revive the expired deployment.
+	mtesting::TestEventLoop restarted_loop;
+	Context restarted {*main_context_, restarted_loop};
+	restarted.inventory_client = make_shared<NoopInventoryClient>();
+	restarted.deployment_client =
+		make_shared<TestDeploymentClient>(restarted_loop, "http://unused", status_log_);
+	StateMachine state_machine {restarted, restarted_loop};
+	state_machine.LoadStateFromDb();
+	ASSERT_TRUE(restarted.deployment.state_data);
+	ASSERT_EQ(restarted.deployment.state_data->update_info.pause_remaining_seconds, 0);
+	state_machine.StopAfterDeployment();
+	ASSERT_EQ(state_machine.Run(), error::NoError);
+	EXPECT_TRUE(mtesting::FileContainsExactly(status_log_, "failure\n"));
+}
+
+TEST_F(PauseTimeoutTests, NewPauseStartsOver) {
+	// A second pause in the same deployment, as after a restored pause that was dropped from
+	// PauseBefore. It gets the full timeout and no restarts, not what the first pause left.
+	ctx_->pause_before = {PauseBefore::ArtifactInstall};
+	ctx_->deployment.state_data = make_unique<StateData>();
+	ctx_->deployment.state_data->state = Context::kUpdateStateDownload;
+	auto &update_info = ctx_->deployment.state_data->update_info;
+	update_info.pause_remaining_seconds = 60;
+	update_info.pause_restart_count = 20;
+
+	EXPECT_CALL(poster_, PostEvent(StateEvent::DeploymentPaused));
+	PauseBeforeState state {PauseBefore::ArtifactInstall};
+	state.OnEnter(*ctx_, poster_);
+	ctx_->pause_timer.Cancel();
+
+	EXPECT_EQ(update_info.pause_remaining_seconds, config_.pause_timeout_seconds);
+	EXPECT_EQ(update_info.pause_restart_count, 0);
+}
+
 TEST(StateTest, ParsePauseBefore) {
 	EXPECT_EQ(ParsePauseBefore({"Download"}).value(), (set<PauseBefore> {PauseBefore::Download}));
 	EXPECT_EQ(
@@ -5065,6 +5382,45 @@ TEST(DBSchemaMigrationTest, TestFromVersion1To2) {
 	ASSERT_EQ(migrated_data.update_info.artifact.compatible_devices.size(), 1);
 	EXPECT_EQ(migrated_data.update_info.artifact.compatible_devices[0], "qemux86-64");
 	EXPECT_EQ(migrated_data.update_info.artifact.artifact_name, "mender-98415760");
+}
+
+TEST(DBSchemaMigrationTest, TestWithoutPauseTimeout) {
+	// A rootfs update from a client without PauseTimeoutSeconds: the new client loads the
+	// state data the old one saved before the reboot.
+	mtesting::TemporaryDirectory tmpdir;
+	conf::MenderConfig config {};
+	config.paths.SetDataStore(tmpdir.Path());
+	context::MenderContext main_context {config};
+	ASSERT_EQ(main_context.Initialize(), error::NoError);
+	mtesting::TestEventLoop event_loop;
+	Context ctx {main_context, event_loop};
+
+	StateData state_data;
+	state_data.state = Context::kUpdateStateArtifactVerifyReboot;
+	state_data.update_info.artifact.artifact_name = "artifact";
+	state_data.update_info.artifact.payload_types = {"rootfs-image"};
+	ASSERT_EQ(ctx.SaveDeploymentStateData(state_data), error::NoError);
+
+	auto &db = main_context.GetMenderStoreDB();
+	auto exp_bytes = db.Read(context::MenderContext::state_data_key);
+	ASSERT_TRUE(exp_bytes) << exp_bytes.error();
+	const string saved = common::StringFromByteVector(exp_bytes.value());
+	const string without_pause_keys =
+		regex_replace(saved, regex {R"x("Pause[A-Za-z]+":[0-9]+,)x"}, "");
+	ASSERT_NE(without_pause_keys, saved);
+	ASSERT_EQ(
+		db.Write(
+			context::MenderContext::state_data_key,
+			common::ByteVectorFromString(without_pause_keys)),
+		error::NoError);
+
+	StateData loaded;
+	auto exp_bool = ctx.LoadDeploymentStateData(loaded);
+	ASSERT_TRUE(exp_bool) << exp_bool.error().String();
+	ASSERT_TRUE(exp_bool.value());
+	EXPECT_EQ(loaded.state, Context::kUpdateStateArtifactVerifyReboot);
+	EXPECT_EQ(loaded.update_info.pause_remaining_seconds, 0);
+	EXPECT_EQ(loaded.update_info.pause_restart_count, 0);
 }
 
 class SubmitInventoryStateTests : public StateTests {

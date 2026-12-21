@@ -366,6 +366,45 @@ void PollForDeploymentState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &
 	}
 }
 
+static void WaitForPauseTimeout(
+	Context &ctx, sm::EventPoster<StateEvent> &poster, chrono::steady_clock::time_point deadline) {
+	// Keep the same deadline across checkpoints so rounding and writes don't extend the pause.
+	const auto wait = min<chrono::steady_clock::duration>(
+		deadline - chrono::steady_clock::now(), ctx.pause_checkpoint_interval);
+	ctx.pause_timer.AsyncWait(wait, [&ctx, &poster, deadline](error::Error err) {
+		if (err != error::NoError) {
+			if (err.code != make_error_condition(errc::operation_canceled)) {
+				log::Error("Timer caused error: " + err.String());
+			}
+			return;
+		}
+
+		auto &info = ctx.deployment.state_data->update_info;
+		const auto remaining = deadline - chrono::steady_clock::now();
+		info.pause_remaining_seconds =
+			max<int64_t>(0, chrono::duration_cast<chrono::seconds>(remaining).count());
+		if (info.pause_restart_count > 0) {
+			--info.pause_restart_count;
+		}
+		// Persist expiry too. A restart during a Sync script must not revive the pause.
+		err = ctx.SaveDeploymentStateData(*ctx.deployment.state_data);
+		if (err != error::NoError) {
+			log::Error(err.String());
+		}
+		if (remaining > remaining.zero()) {
+			WaitForPauseTimeout(ctx, poster, deadline);
+			return;
+		}
+
+		log::Error(
+			"Deployment paused before " + PauseBeforeString(*ctx.deployment.paused_before)
+			+ " for longer than PauseTimeoutSeconds, failing it");
+		ctx.deployment.paused_before.reset();
+		poster.PostEvent(StateEvent::Failure);
+		poster.PostEvent(StateEvent::PauseTimedOut);
+	});
+}
+
 PauseBeforeState::PauseBeforeState(PauseBefore state) :
 	state_ {state} {
 }
@@ -376,20 +415,27 @@ void PauseBeforeState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster
 		return;
 	}
 
-	log::Info("Pausing deployment before " + PauseBeforeString(state_));
-
-	// Saved so that a restart pauses again instead of taking the power loss path. A pause
-	// that lasts too long will be ended by the pause timeout instead (MEN-9684).
 	assert(ctx.deployment.state_data);
 	auto &state_data = *ctx.deployment.state_data;
-	state_data.state = PauseBeforeToDbString(state_);
-	auto err = ctx.SaveDeploymentStateData(state_data);
-	if (err != error::NoError) {
-		// Pause anyway, the pause just won't survive a restart.
-		log::Error(err.String());
+	auto &info = state_data.update_info;
+	const auto state = PauseBeforeToDbString(state_);
+	if (state_data.state != state) {
+		state_data.state = state;
+		info.pause_remaining_seconds = ctx.mender_context.GetConfig().pause_timeout_seconds;
+		info.pause_restart_count = 0;
+		auto err = ctx.SaveDeploymentStateData(state_data);
+		if (err != error::NoError) {
+			// Pause anyway, the pause just won't survive a restart.
+			log::Error(err.String());
+		}
 	}
 
 	ctx.deployment.paused_before = state_;
+	log::Info(
+		"Pausing deployment before " + PauseBeforeString(state_) + " for up to "
+		+ to_string(info.pause_remaining_seconds) + " seconds");
+	WaitForPauseTimeout(
+		ctx, poster, chrono::steady_clock::now() + chrono::seconds(info.pause_remaining_seconds));
 	poster.PostEvent(StateEvent::DeploymentPaused);
 }
 
@@ -991,6 +1037,16 @@ void UpdateAfterCommitState::OnEnterSaveState(Context &ctx, sm::EventPoster<Stat
 }
 
 void UpdateCheckRollbackState::OnEnter(Context &ctx, sm::EventPoster<StateEvent> &poster) {
+	// A pause that timed out, or restarted too many times, gets here with the pause still as
+	// the saved state. Before Download there is no Update Module to ask yet.
+	const auto &state = ctx.deployment.state_data->state;
+	if (state == Context::kUpdateStatePauseBeforeDownload
+		|| state == Context::kUpdateStatePauseBeforeArtifactInstall) {
+		// ArtifactInstall hasn't started, so there is nothing to roll back.
+		poster.PostEvent(StateEvent::NothingToDo);
+		return;
+	}
+
 	DefaultAsyncErrorHandler(
 		poster,
 		ctx.deployment.update_module->AsyncSupportsRollback(
@@ -1007,7 +1063,7 @@ void UpdateCheckRollbackState::OnEnter(Context &ctx, sm::EventPoster<StateEvent>
 					poster.PostEvent(StateEvent::RollbackStarted);
 					poster.PostEvent(StateEvent::Success);
 				} else {
-					poster.PostEvent(StateEvent::NothingToDo);
+					poster.PostEvent(StateEvent::Failure);
 				}
 			}));
 }
