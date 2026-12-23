@@ -1,6 +1,7 @@
 project(mender-common)
 
 include(CheckCXXSourceCompiles)
+include(GNUInstallDirs)
 
 # TODO: proper platform detection
 set(PLATFORM linux_x86)
@@ -29,6 +30,10 @@ option(MENDER_USE_BOOST_BEAST "" ${POSIX_DEFAULT})
 option(MENDER_USE_LMDB "" ${POSIX_DEFAULT})
 option(MENDER_USE_NLOHMANN_JSON "" ${POSIX_DEFAULT})
 option(MENDER_USE_TINY_PROC_LIB "" ${POSIX_DEFAULT})
+
+# Where Update Modules and the identity and inventory scripts are installed, see
+# support/CMakeLists.txt
+set(MENDER_DEFAULT_DATA_DIR "${CMAKE_INSTALL_FULL_DATAROOTDIR}/mender")
 
 configure_file(config.h.in config.h)
 
