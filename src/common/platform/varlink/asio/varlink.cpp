@@ -14,7 +14,7 @@
 
 #include <common/platform/varlink.hpp>
 
-#include <sys/stat.h> // umask()
+#include <sys/stat.h> // stat(), umask()
 
 #include <cassert>
 #include <chrono>
@@ -382,6 +382,10 @@ error::Error Server::Listen(const std::string &socket_path) {
 
 	boost::system::error_code ec;
 	if (path::FileExists(socket_path)) {
+		struct stat st;
+		if (stat(socket_path.c_str(), &st) != 0 || !S_ISSOCK(st.st_mode)) {
+			return MakeError(TransportError, socket_path + " exists and is not a socket");
+		}
 		// A live server answers connect(); a stale file from a crashed run refuses.
 		// Never unlink a socket another instance is serving on.
 		asio::local::stream_protocol::socket probe {ctx_};
@@ -389,6 +393,11 @@ error::Error Server::Listen(const std::string &socket_path) {
 		if (!ec) {
 			return MakeError(
 				TransportError, "Varlink socket " + socket_path + " is in use by another process");
+		}
+		if (ec != asio::error::connection_refused) {
+			return MakeError(
+				TransportError,
+				"Could not check varlink socket " + socket_path + ": " + ec.message());
 		}
 		auto err = path::FileDelete(socket_path);
 		if (err != error::NoError) {

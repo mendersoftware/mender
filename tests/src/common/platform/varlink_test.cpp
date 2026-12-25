@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -419,6 +420,21 @@ TEST(VarlinkServerListen, ListenRefusesSocketInUse) {
 	EXPECT_EQ(err.code, varlink::MakeError(varlink::TransportError, "").code);
 	EXPECT_NE(err.String().find("Varlink transport error"), string::npos) << err.String();
 	EXPECT_TRUE(mender::common::path::FileExists(socket_path));
+}
+
+TEST(VarlinkServerListen, ListenKeepsFileThatIsNotASocket) {
+	TestEventLoop loop;
+	mtesting::TemporaryDirectory tmpdir;
+	string path = tmpdir.Path() + "/varlink.sock";
+	ofstream(path) << "data";
+
+	varlink::Server server {loop};
+	auto err = server.Listen(path);
+	EXPECT_EQ(err.code, varlink::MakeError(varlink::TransportError, "").code);
+
+	string content;
+	ifstream(path) >> content;
+	EXPECT_EQ(content, "data");
 }
 
 TEST(VarlinkServerListen, ListenFailsWhenParentCannotBeCreated) {
