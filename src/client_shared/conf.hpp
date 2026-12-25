@@ -147,6 +147,7 @@ struct DefaultPathsType {
 	string path_data_dir = path::Join("/usr/share", "mender");
 	string data_store = path::Join("/var/lib", "mender");
 	string fallback_conf_file = path::Join(data_store, "mender.conf");
+	string runtime_dir = path::Join("/var/run", "mender");
 };
 extern const DefaultPathsType DefaultPaths;
 
@@ -172,7 +173,14 @@ private:
 
 	string key_file = path::Join(data_store, "mender-agent.pem");
 
+	string update_socket =
+		path::Join(conf::GetEnv("MENDER_RUNTIME_DIR", DefaultPaths.runtime_dir), "update.sock");
+
 public:
+	string GetUpdateSocket() const {
+		return update_socket;
+	}
+
 	string GetPathConfDir() const {
 		return path_conf_dir;
 	}

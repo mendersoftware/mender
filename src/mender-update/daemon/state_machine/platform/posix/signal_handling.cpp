@@ -30,7 +30,7 @@ error::Error StateMachine::RegisterSignalHandlers() {
 	auto err =
 		check_update_handler_.RegisterHandler({SIGUSR1}, [this](events::SignalNumber signum) {
 			log::Info("SIGUSR1 received, triggering deployments check");
-			runner_.PostEvent(StateEvent::DeploymentPollingTriggered);
+			TriggerDeploymentCheck();
 		});
 	if (err != error::NoError) {
 		return err;
@@ -38,7 +38,7 @@ error::Error StateMachine::RegisterSignalHandlers() {
 
 	err = inventory_update_handler_.RegisterHandler({SIGUSR2}, [this](events::SignalNumber signum) {
 		log::Info("SIGUSR2 received, triggering inventory update");
-		runner_.PostEvent(StateEvent::InventoryPollingTriggered);
+		TriggerInventoryUpdate();
 	});
 	if (err != error::NoError) {
 		return err;

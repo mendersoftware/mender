@@ -17,6 +17,7 @@
 
 #include <common/config.h>
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -31,6 +32,7 @@
 
 #include <common/error.hpp>
 #include <common/events.hpp>
+#include <common/expected.hpp>
 #include <common/io.hpp>
 #include <common/json.hpp>
 #include <common/log.hpp>
@@ -46,6 +48,7 @@ namespace asio = boost::asio;
 
 namespace error = mender::common::error;
 namespace events = mender::common::events;
+namespace expected = mender::common::expected;
 namespace json = mender::common::json;
 namespace log = mender::common::log;
 
@@ -182,6 +185,17 @@ private:
 
 	friend class Connection;
 };
+
+using ExpectedReply = expected::expected<Reply, error::Error>;
+
+// Calls a method without parameters on the server listening on socket_path and
+// blocks until the reply arrives. An error reply from the server is returned as a
+// Reply with error_name set. The default timeout is long because the server does not
+// answer while its event loop is busy, for example running inventory scripts.
+ExpectedReply Call(
+	const std::string &socket_path,
+	const std::string &method,
+	std::chrono::milliseconds timeout = std::chrono::minutes {1});
 
 } // namespace varlink
 } // namespace common

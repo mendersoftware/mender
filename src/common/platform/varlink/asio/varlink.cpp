@@ -476,6 +476,82 @@ void Server::Cancel() {
 	}
 }
 
+//
+// Client
+//
+
+static ExpectedReply ParseReply(const std::string &frame) {
+	auto exp_json = json::Load(frame);
+	if (!exp_json || !exp_json.value().IsObject()) {
+		return expected::unexpected(MakeError(TransportError, "Malformed varlink reply"));
+	}
+	const json::Json &j = exp_json.value();
+
+	Reply reply;
+	auto exp_error = j.Get("error");
+	if (exp_error) {
+		auto exp_name = exp_error.value().GetString();
+		if (!exp_name) {
+			return expected::unexpected(MakeError(TransportError, "Malformed varlink reply"));
+		}
+		reply.error_name = exp_name.value();
+	}
+	auto exp_params = j.Get("parameters");
+	if (exp_params && exp_params.value().IsObject()) {
+		reply.parameters = exp_params.value();
+	}
+	return reply;
+}
+
+ExpectedReply Call(
+	const std::string &socket_path, const std::string &method, std::chrono::milliseconds timeout) {
+	asio::local::stream_protocol::endpoint endpoint;
+	try {
+		endpoint = asio::local::stream_protocol::endpoint {socket_path};
+	} catch (const boost::system::system_error &e) {
+		return expected::unexpected(MakeError(
+			TransportError, "Invalid varlink socket path " + socket_path + ": " + e.what()));
+	}
+
+	json::Json call = json::Json::Object();
+	call.Set("method", method);
+	const std::string request = call.Dump(-1) + kMessageSeparator;
+	asio::streambuf buf {kMaxFrameSize};
+
+	// Declared after the buffers, which must outlive the pending operations.
+	asio::io_context ctx;
+	asio::local::stream_protocol::socket socket {ctx};
+
+	// Overwritten when the exchange completes, one way or the other.
+	std::string failure = "Varlink call to " + method + " failed: ";
+	boost::system::error_code ec = asio::error::timed_out;
+	auto on_read = [&ec](const boost::system::error_code &read_ec, size_t) { ec = read_ec; };
+	auto on_write = [&](const boost::system::error_code &write_ec, size_t) {
+		if (write_ec) {
+			ec = write_ec;
+			return;
+		}
+		asio::async_read_until(socket, buf, kMessageSeparator, on_read);
+	};
+	socket.async_connect(endpoint, [&](const boost::system::error_code &connect_ec) {
+		if (connect_ec) {
+			failure = "Could not connect to varlink socket " + socket_path + ": ";
+			ec = connect_ec;
+			return;
+		}
+		asio::async_write(socket, asio::buffer(request), on_write);
+	});
+	ctx.run_for(timeout);
+	if (ec) {
+		return expected::unexpected(MakeError(TransportError, failure + ec.message()));
+	}
+
+	std::istream is(&buf);
+	std::string frame;
+	std::getline(is, frame, kMessageSeparator);
+	return ParseReply(frame);
+}
+
 } // namespace varlink
 } // namespace common
 } // namespace mender

@@ -118,7 +118,9 @@ Environment variables:
    - MENDER_DATA_DIR - identity, inventory and update modules (default: )"
 													+ DefaultPaths.path_data_dir + R"().
    - MENDER_DATASTORE_DIR - runtime datastore (default: )"
-													+ DefaultPaths.data_store + R"().)";
+													+ DefaultPaths.data_store + R"().
+   - MENDER_RUNTIME_DIR - socket of the update daemon (default: )"
+													+ DefaultPaths.runtime_dir + R"().)";
 	return common_description_append;
 }
 
