@@ -21,6 +21,7 @@
 
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -215,6 +216,62 @@ TEST_F(VarlinkServerTest, DispatchesMethodAndReplies) {
 
 	ASSERT_EQ(frames.size(), 1);
 	EXPECT_EQ(frames[0], R"({"parameters":{"hello":"world"}})");
+}
+
+TEST_F(VarlinkServerTest, CallReturnsReply) {
+	AddPing();
+
+	varlink::ExpectedReply pong, unknown;
+	thread client([&]() {
+		pong = varlink::Call(socket_path, "io.test.Ping", chrono::seconds {2});
+		unknown = varlink::Call(socket_path, "io.test.DoesNotExist", chrono::seconds {2});
+		loop.Post([this]() { loop.Stop(); });
+	});
+	loop.Run();
+	client.join();
+
+	ASSERT_TRUE(pong) << pong.error();
+	EXPECT_EQ(pong.value().error_name, "");
+	EXPECT_EQ(pong.value().parameters.Dump(-1), R"({"pong":true})");
+	ASSERT_TRUE(unknown) << unknown.error();
+	EXPECT_EQ(unknown.value().error_name, "org.varlink.service.MethodNotFound");
+}
+
+TEST(VarlinkCall, MalformedReplyFails) {
+	mtesting::TemporaryDirectory tmpdir;
+	string path = tmpdir.Path() + "/varlink.sock";
+	asio::io_context ctx;
+	asio::local::stream_protocol::acceptor acceptor {
+		ctx, asio::local::stream_protocol::endpoint {path}};
+
+	for (const string frame : {"not json", R"({"error":1})"}) {
+		thread server([&]() {
+			auto socket = acceptor.accept();
+			asio::streambuf buf;
+			asio::read_until(socket, buf, varlink::kMessageSeparator);
+			asio::write(socket, asio::buffer(frame + kSep));
+		});
+		auto reply = varlink::Call(path, "io.test.Ping");
+		server.join();
+		EXPECT_FALSE(reply) << frame;
+	}
+}
+
+TEST_F(VarlinkServerTest, CallTimesOut) {
+	// Nobody runs the event loop, so the server never answers.
+	auto reply = varlink::Call(socket_path, "io.test.Ping", chrono::milliseconds {100});
+
+	ASSERT_FALSE(reply);
+	EXPECT_NE(reply.error().message.find("timed out"), string::npos) << reply.error();
+	EXPECT_EQ(reply.error().code, varlink::MakeError(varlink::TransportError, "").code);
+}
+
+TEST_F(VarlinkServerTest, CallWithoutServerFails) {
+	auto reply = varlink::Call(tmpdir.Path() + "/nobody.sock", "io.test.Ping");
+
+	ASSERT_FALSE(reply);
+	EXPECT_NE(reply.error().message.find("Could not connect"), string::npos) << reply.error();
+	EXPECT_EQ(reply.error().code, varlink::MakeError(varlink::TransportError, "").code);
 }
 
 TEST_F(VarlinkServerTest, UnknownMethodReturnsError) {

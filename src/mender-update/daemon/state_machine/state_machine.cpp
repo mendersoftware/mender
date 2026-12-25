@@ -549,6 +549,14 @@ error::Error StateMachine::Run() {
 	return exit_state_.exit_error;
 }
 
+void StateMachine::TriggerDeploymentCheck() {
+	runner_.PostEvent(StateEvent::DeploymentPollingTriggered);
+}
+
+void StateMachine::TriggerInventoryUpdate() {
+	runner_.PostEvent(StateEvent::InventoryPollingTriggered);
+}
+
 void StateMachine::StopAfterDeployment() {
 	main_states_.AddTransition(
 		end_of_deployment_state_,

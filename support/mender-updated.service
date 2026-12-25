@@ -14,6 +14,8 @@ Type=idle
 User=root
 Group=root
 ExecStart=/usr/bin/mender-update daemon
+RuntimeDirectory=mender
+RuntimeDirectoryMode=0750
 Restart=always
 KillMode=mixed
 

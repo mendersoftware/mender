@@ -46,6 +46,9 @@ public:
 
 	error::Error Run();
 
+	void TriggerDeploymentCheck();
+	void TriggerInventoryUpdate();
+
 	// Mainly for tests.
 	void StopAfterDeployment();
 #ifndef NDEBUG
