@@ -55,23 +55,32 @@ ssize_t reader_callback(archive *archive, void *in_reader_container, const void 
 	return bytes_read;
 };
 
+// ARCHIVE_WARN: the filter works, but through an external program.
+static bool FilterIsSupported(archive *archive, int result) {
+	if (result == ARCHIVE_WARN) {
+		log::Debug(string("LibArchive: ") + archive_error_string(archive));
+		return true;
+	}
+	return result == ARCHIVE_OK;
+}
+
 Error Handle::Init() {
 	int r;
 #ifdef MENDER_ARTIFACT_GZIP_COMPRESSION
 	r = archive_read_support_filter_gzip(archive_.get());
-	if (r != ARCHIVE_OK) {
+	if (!FilterIsSupported(archive_.get(), r)) {
 		return MakeError(error::GenericError, "Gzip compression is not supported on this platform");
 	}
 #endif // MENDER_ARTIFACT_GZIP_COMPRESSION
 #ifdef MENDER_ARTIFACT_LZMA_COMPRESSION
 	r = archive_read_support_filter_xz(archive_.get());
-	if (r != ARCHIVE_OK) {
+	if (!FilterIsSupported(archive_.get(), r)) {
 		return MakeError(error::GenericError, "xz compression is not supported on this platform");
 	}
 #endif // MENDER_ARTIFACT_LZMA_COMPRESSION
 #ifdef MENDER_ARTIFACT_ZSTD_COMPRESSION
 	r = archive_read_support_filter_zstd(archive_.get());
-	if (r != ARCHIVE_OK) {
+	if (!FilterIsSupported(archive_.get(), r)) {
 		return MakeError(error::GenericError, "zstd compression is not supported on this platform");
 	}
 #endif // MENDER_ARTIFACT_ZSTD_COMPRESSION
