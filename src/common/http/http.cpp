@@ -536,9 +536,9 @@ bool HostNameMatchesNoProxy(const string &host, const string &no_proxy) {
 	for (string &entry : entries) {
 		if (entry[0] == '.') {
 			// Wildcard.
-			ssize_t wildcard_len = entry.size() - 1;
-			if (wildcard_len == 0
-				|| entry.compare(0, wildcard_len, host, host.size() - wildcard_len)) {
+			if (entry.size() == 1
+				|| (host.size() > entry.size()
+					&& host.compare(host.size() - entry.size(), entry.size(), entry) == 0)) {
 				return true;
 			}
 		} else if (host == entry) {
