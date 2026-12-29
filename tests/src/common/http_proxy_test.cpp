@@ -235,8 +235,17 @@ TEST_F(HttpProxyTest, HostNameMatchesNoProxy) {
 	EXPECT_TRUE(
 		HostNameMatchesNoProxy("sub.northern.tech", ".other.tech .northern.tech .other.tech"));
 
+	EXPECT_FALSE(HostNameMatchesNoProxy("hosted.mender.io", ".corp.local"));
+	EXPECT_FALSE(HostNameMatchesNoProxy("sub.northern.tech", ".other.tech"));
+	EXPECT_FALSE(HostNameMatchesNoProxy("sub.northern.tech", ".other.tech .another.tech"));
+	EXPECT_FALSE(HostNameMatchesNoProxy("northern.tech", ".northern.tech"));
+	// Host shorter than wildcard entry.
+	EXPECT_FALSE(HostNameMatchesNoProxy("hosted.mender.io", ".internal.example.com"));
+	EXPECT_FALSE(HostNameMatchesNoProxy("", ".northern.tech"));
+
 	// Degenerate case, mostly to test that it doesn't crash.
 	EXPECT_TRUE(HostNameMatchesNoProxy("sub.northern.tech", "."));
+	EXPECT_TRUE(HostNameMatchesNoProxy("", "."));
 }
 
 // HTTP proxy with HTTP requests.
