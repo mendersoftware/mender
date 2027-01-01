@@ -25,6 +25,21 @@ else
     SETENV=fw_setenv
 fi
 
+case $(uname -s) in
+    NetBSD)
+        get_device_number() { stat -L -f %Hr:%Lr "$1"; }
+        get_root_device_number() { stat -L -f %Hd:%Ld /; }
+        get_root_device() { echo "/dev/$(sysctl -n kern.root_device)"; }
+        ;;
+    *)
+        get_device_number() { stat -L -c %02t%02T "$1"; }
+        get_root_device_number() { stat -L -c %04D /; }
+        get_root_device() {
+            findfs "$(grep -o '\(^\| \)root=[^ ]*' /proc/cmdline | cut -d= -f2-)"
+        }
+        ;;
+esac
+
 resolve_rootfs() {
     case "$1" in
         /dev/root|/dev/disk/by-partlabel/*|/dev/disk/by-partuuid/*)
@@ -141,11 +156,13 @@ check_device_matches_root() {
             ROOT_DEVICE="$(mount | grep -F ' on / ' | sed -e 's/ .*//; s,^ubi,/dev/ubi,')"
             ;;
         *)
-            # Match major/minor device number against mounted root device if possible.
-            if [ "$(stat -L -c %02t%02T "$1")" = "$(stat -L -c %04D /)" ]; then
+            # Match major/minor device number against mounted root device if possible. An empty
+            # number means that stat failed, and must not count as a match.
+            device_number="$(get_device_number "$1" || true)"
+            if [ -n "$device_number" ] && [ "$device_number" = "$(get_root_device_number)" ]; then
                 return 0
             fi
-            ROOT_DEVICE="$(findfs "$(grep -o '\(^\| \)root=[^ ]*' /proc/cmdline | cut -d= -f2-)")"
+            ROOT_DEVICE="$(get_root_device)"
             ;;
     esac
 
